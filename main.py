@@ -1,0 +1,744 @@
+"""
+Decky Discord Integration - Main Python Backend Entry Point (Decky API v1).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import sys
+import time
+from typing import Any, Coroutine, Dict, Optional, Set
+
+# Ensure py_modules is importable both under Decky Loader and standalone test runners
+_PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+_PY_MODULES_DIR = os.path.join(_PLUGIN_DIR, "py_modules")
+if _PY_MODULES_DIR not in sys.path:
+    sys.path.insert(0, _PY_MODULES_DIR)
+
+try:
+    import decky  # type: ignore
+except ImportError:  # pragma: no cover - standalone fallback for local tests
+    class _DeckyFallback:
+        DECKY_PLUGIN_SETTINGS_DIR = os.path.join(_PLUGIN_DIR, ".local_settings")
+        DECKY_PLUGIN_RUNTIME_DIR = os.path.join(_PLUGIN_DIR, ".local_runtime")
+        DECKY_PLUGIN_LOG_DIR = os.path.join(_PLUGIN_DIR, ".local_logs")
+        DECKY_USER = os.environ.get("USER", "deck")
+        DECKY_USER_HOME = os.path.expanduser("~")
+        logger = logging.getLogger("decky-discord-integration")
+
+        @staticmethod
+        async def emit(event: str, *args: Any) -> None:
+            _DeckyFallback.logger.debug("emit(%s, %s)", event, args)
+
+    decky = _DeckyFallback()  # type: ignore
+
+from ddi import __version__
+from ddi.catalog import DiscordAppCatalog, OFFICIAL_STEAM_APP_ID
+from ddi.identity import SystemIdentity, detect_system_identity
+from ddi.ipc import DiscordIPCClient
+from ddi.launcher import DiscordBackgroundLauncher, detect_discord_processes
+from ddi.notifications import DiscordNotification, NotificationBridge
+from ddi.presence import GameArtworkResolver, PresenceManager
+from ddi.session import SessionInfo, detect_session_mode
+from ddi.settings import SettingsManager
+from ddi.steam_detector import SteamProcessDetector
+from ddi.voice import PlannedVoiceController
+
+
+PRESENCE_KEEPALIVE_INTERVAL_SEC = 60.0
+SUSPEND_WAKE_THRESHOLD_SEC = 10.0
+
+
+def detect_suspend_gap(
+    prev_wall: float,
+    now_wall: float,
+    prev_mono: float,
+    now_mono: float,
+    threshold_sec: float = SUSPEND_WAKE_THRESHOLD_SEC,
+) -> float:
+    """
+    Detect Linux S3/s2idle suspend-resume by comparing CLOCK_REALTIME advance
+    against CLOCK_MONOTONIC (which freezes during suspend). Returns sleep seconds
+    if >= threshold_sec, else 0.0.
+    """
+    gap = (now_wall - prev_wall) - (now_mono - prev_mono)
+    return gap if gap >= threshold_sec else 0.0
+
+
+class Plugin:
+    """Decky Loader backend controller for Decky Discord Integration."""
+
+    def __init__(self) -> None:
+        self._logger = getattr(decky, "logger", logging.getLogger("ddi"))
+        self._settings_mgr: Optional[SettingsManager] = None
+        self._identity: Optional[SystemIdentity] = None
+        self._catalog: Optional[DiscordAppCatalog] = None
+        self._ipc: Optional[DiscordIPCClient] = None
+        self._presence: Optional[PresenceManager] = None
+        self._launcher: Optional[DiscordBackgroundLauncher] = None
+        self._notifications: Optional[NotificationBridge] = None
+        self._steam_detector: Optional[SteamProcessDetector] = None
+        self._voice: Optional[PlannedVoiceController] = None
+        self._supervisor_task: Optional[asyncio.Task[None]] = None
+        self._background_tasks: Set[asyncio.Task[Any]] = set()
+        self._frontend_game_active: bool = False
+        self._last_session: SessionInfo = SessionInfo(
+            mode="unknown", desktop_env="Linux", reason="init"
+        )
+        self._last_presence_push_mono: float = 0.0
+        self._running = False
+
+    def _spawn_bg_task(self, coro: Coroutine[Any, Any, Any], name: str) -> asyncio.Task[Any]:
+        """Track background tasks so Python GC never collects them and _unload cancels all."""
+        task: asyncio.Task[Any] = asyncio.create_task(coro, name=name)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
+    def _ensure_initialized(self) -> None:
+        if self._settings_mgr is not None:
+            return
+
+        settings_dir = getattr(
+            decky,
+            "DECKY_PLUGIN_SETTINGS_DIR",
+            os.path.join(_PLUGIN_DIR, ".local_settings"),
+        )
+        runtime_dir = getattr(
+            decky,
+            "DECKY_PLUGIN_RUNTIME_DIR",
+            os.path.join(_PLUGIN_DIR, ".local_runtime"),
+        )
+        self._settings_mgr = SettingsManager(settings_dir, logger=self._logger)
+        settings = self._settings_mgr.load()
+
+        self._identity = detect_system_identity()
+        self._catalog = DiscordAppCatalog(cache_dir=runtime_dir, logger=self._logger)
+        initial_cid = (
+            settings.discord_client_id
+            if (settings.use_custom_client_id and settings.discord_client_id)
+            else self._catalog.idle_client_id or OFFICIAL_STEAM_APP_ID
+        )
+        self._ipc = DiscordIPCClient(
+            client_id=initial_cid,
+            custom_socket_path=settings.custom_ipc_socket_path,
+            logger=self._logger,
+        )
+        self._presence = PresenceManager(
+            ipc_client=self._ipc,
+            identity=self._identity,
+            artwork_resolver=GameArtworkResolver(logger=self._logger),
+            catalog=self._catalog,
+            logger=self._logger,
+        )
+        self._launcher = DiscordBackgroundLauncher(logger=self._logger)
+        self._notifications = NotificationBridge(
+            on_notification=self._on_discord_notification,
+            rate_limit_ms=settings.notification_rate_limit_ms,
+            logger=self._logger,
+        )
+        user_home = getattr(decky, "DECKY_USER_HOME", os.path.expanduser("~"))
+        self._steam_detector = SteamProcessDetector(user_home=user_home)
+        self._voice = PlannedVoiceController(
+            enabled_in_settings=settings.voice_module_enabled,
+            krisp_preferred=settings.voice_krisp_preferred,
+        )
+
+    async def _on_discord_notification(self, notif: DiscordNotification) -> None:
+        settings = self._settings_mgr.current if self._settings_mgr else None
+        payload = notif.to_dict()
+        payload["silent"] = True
+        payload["interactive"] = False
+        base_duration = settings.notification_duration_ms if settings else 5000
+        payload["duration_ms"] = max(base_duration, 7000) if notif.is_call else base_duration
+        try:
+            await decky.emit("ddi_notification", payload)
+        except Exception as exc:
+            self._logger.debug("Failed to emit ddi_notification: %s", exc)
+
+    async def _emit_status_update(self) -> None:
+        try:
+            status = await self.get_status()
+            await decky.emit("ddi_status", status)
+        except Exception as exc:
+            self._logger.debug("Failed to emit ddi_status: %s", exc)
+
+    async def _reconcile_backend_game(self, settings: Any) -> bool:
+        """
+        Fallback game detector via /proc + Steam appmanifest_*.acf when Steam UI
+        frontend events did not report a running game. Returns True if game changed.
+        """
+        if self._frontend_game_active or not self._steam_detector or not self._presence:
+            return False
+
+        detected = await asyncio.to_thread(self._steam_detector.detect_running_game)
+        cur = self._presence.current_game
+
+        if detected is not None:
+            if cur is None or cur.app_id != detected.app_id:
+                await self._presence.set_game(
+                    app_id=detected.app_id,
+                    title=detected.title,
+                    is_steam_game=detected.is_steam_game,
+                    settings=settings,
+                    source="backend_proc",
+                )
+                return True
+        elif cur is not None and cur.source == "backend_proc":
+            await self._presence.clear_game(settings)
+            return True
+        return False
+
+    def _detect_session(self) -> SessionInfo:
+        """Detect Gaming Mode vs Desktop Mode (overridable in unit tests)."""
+        return detect_session_mode()
+
+    async def _handle_session_transition(self, session: SessionInfo, settings: Any) -> bool:
+        """
+        Enforce clean handoff when switching between Gaming Mode and Desktop Mode:
+          - Desktop Mode: shut down ONLY our invisible headless Discord wrapper,
+            pause Gaming Mode notifications, and let the user manage Discord freely
+            while Rich Presence continues reporting games!
+          - Gaming Mode: resume Gaming Mode notifications and optional auto-start.
+        """
+        assert self._launcher is not None
+        assert self._notifications is not None
+
+        prev_mode = self._last_session.mode
+        self._last_session = session
+        changed = prev_mode != session.mode
+
+        if session.is_desktop:
+            if self._launcher.has_headless_instance():
+                self._logger.info(
+                    "Desktop Mode detected (%s); closing headless Gaming Mode Discord.",
+                    session.desktop_env,
+                )
+                await self._launcher.stop_headless_only(settings)
+                changed = True
+            if self._notifications.get_status()["enabled"]:
+                await self._notifications.stop()
+                changed = True
+        elif session.is_gaming and prev_mode == "desktop":
+            self._logger.info("Returned to Gaming Mode (%s); resuming background controls.", session.reason)
+            if settings.notifications_enabled and not self._notifications.get_status()["enabled"]:
+                await self._notifications.start()
+            if settings.background_enabled and settings.auto_start_discord:
+                if settings.notifications_enabled:
+                    await self._notifications.wait_until_ready(timeout=3.0)
+                await self._launcher.start(settings)
+            changed = True
+
+        return changed
+
+    async def _post_resume_refresh(self) -> None:
+        """
+        After waking from handheld suspend (Steam Deck / Steam Machine), Wi-Fi
+        and Discord Gateway take several seconds to re-establish. Re-push
+        SET_ACTIVITY at +4s and +12s so friends immediately see the active game.
+        """
+        for delay in (4.0, 8.0):
+            await asyncio.sleep(delay)
+            if not self._running or not self._presence or not self._settings_mgr:
+                return
+            settings = self._settings_mgr.current
+            if not settings.presence_enabled:
+                return
+            await self._reconcile_backend_game(settings)
+            if self._presence.current_game is not None:
+                await self._presence.refresh_current_game_artwork(settings)
+                if await self._presence.sync(settings):
+                    self._last_presence_push_mono = time.monotonic()
+                    await self._emit_status_update()
+            else:
+                await self._presence.ensure_connected(settings)
+
+    async def _supervisor_loop(self) -> None:
+        """
+        Resilient background watchdog for handheld PCs:
+          - Detects suspend/resume (S3/s2idle) to recover Wi-Fi/Gateway presence automatically
+          - Re-pushes SET_ACTIVITY every 60s while playing (recovers after internet dropouts)
+          - Monitors Gaming Mode vs Desktop Mode transitions to hand off Discord cleanly
+          - Detects running Steam games from /proc as fallback if frontend missed them
+          - Proactively connects to Discord IPC and heartbeats dead pipes
+          - Throttles PipeWire/PulseAudio notification muting in Gaming Mode
+        """
+        backoff = 3.0
+        prev_wall = time.time()
+        prev_mono = time.monotonic()
+
+        while self._running:
+            try:
+                assert self._settings_mgr is not None
+                assert self._presence is not None
+                assert self._launcher is not None
+                assert self._ipc is not None
+                assert self._voice is not None
+
+                now_wall = time.time()
+                now_mono = time.monotonic()
+                sleep_gap = detect_suspend_gap(prev_wall, now_wall, prev_mono, now_mono)
+                prev_wall = now_wall
+                prev_mono = now_mono
+
+                settings = self._settings_mgr.current
+
+                if sleep_gap > 0.0:
+                    self._logger.info(
+                        "Wake from suspend detected (slept ~%.0fs); scheduling Presence refresh.",
+                        sleep_gap,
+                    )
+                    self._presence.icons.clear_cache()
+                    self._presence.artwork.clear_unverified()
+                    if self._catalog is not None:
+                        self._catalog.reset_failure_cooldown()
+                        self._spawn_bg_task(
+                            self._catalog.ensure_loaded(), name="ddi-catalog-resume"
+                        )
+                    self._spawn_bg_task(
+                        self._post_resume_refresh(), name="ddi-resume-refresh"
+                    )
+
+                session = await asyncio.to_thread(self._detect_session)
+                changed = await self._handle_session_transition(session, settings)
+
+                if settings.presence_enabled:
+                    if await self._reconcile_backend_game(settings):
+                        changed = True
+                        self._last_presence_push_mono = now_mono
+
+                    if self._presence.current_game is not None:
+                        keepalive_due = (
+                            now_mono - self._last_presence_push_mono
+                        ) >= PRESENCE_KEEPALIVE_INTERVAL_SEC
+
+                        if self._ipc.connected:
+                            alive = await self._ipc.ping()
+                            if not alive or keepalive_due:
+                                await self._presence.refresh_current_game_artwork(settings)
+                                if await self._presence.sync(settings):
+                                    self._last_presence_push_mono = now_mono
+                                if not alive:
+                                    changed = True
+                        else:
+                            await self._presence.refresh_current_game_artwork(settings)
+                            synced = await self._presence.sync(settings)
+                            if synced:
+                                self._last_presence_push_mono = now_mono
+                            changed = True
+                            backoff = 3.0 if synced else min(backoff * 1.5, 12.0)
+                    else:
+                        # Connect proactively so QAM shows IPC Connected (@user) even before launch
+                        if self._ipc.connected:
+                            alive = await self._ipc.ping()
+                            if not alive:
+                                changed = True
+                        else:
+                            connected = await self._presence.ensure_connected(settings)
+                            if connected:
+                                changed = True
+                                backoff = 3.0
+                            else:
+                                backoff = min(backoff * 1.5, 12.0)
+
+                if changed:
+                    await self._emit_status_update()
+
+                # Suppress Discord's own desktop notification sounds ONLY in Gaming Mode
+                # (throttled and skipped completely when Discord is not running)
+                if (
+                    not session.is_desktop
+                    and settings.notifications_enabled
+                    and settings.suppress_discord_sounds
+                ):
+                    discord_pids, _, _ = await asyncio.to_thread(detect_discord_processes)
+                    if discord_pids:
+                        await self._launcher.audio.apply_mute_if_needed(
+                            discord_pids=discord_pids,
+                            muted=True,
+                            voice_active=self._voice.is_voice_session_active(),
+                        )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._logger.debug("Supervisor iteration warning: %s", exc)
+
+            await asyncio.sleep(backoff)
+
+    async def _start_discord_after_notifications(self) -> None:
+        """
+        Wait for NotificationBridge to claim org.freedesktop.Notifications +
+        org.kde.StatusNotifierWatcher before starting headless Flatpak Discord,
+        so Electron sees both D-Bus services from its very first frame.
+        """
+        if not self._running or not self._settings_mgr or not self._launcher:
+            return
+        settings = self._settings_mgr.current
+        if settings.notifications_enabled and self._notifications is not None:
+            await self._notifications.wait_until_ready(timeout=6.0)
+        if not self._running:
+            return
+        # Re-check session in case Desktop Mode started during boot wait
+        session = await asyncio.to_thread(self._detect_session)
+        self._last_session = session
+        if session.is_desktop:
+            return
+        settings = self._settings_mgr.current
+        if not (settings.background_enabled and settings.auto_start_discord):
+            return
+        res = await self._launcher.start(settings)
+        if res.get("ok") and settings.presence_enabled:
+            self._spawn_bg_task(
+                self._delayed_presence_sync(), name="ddi-boot-delayed-sync"
+            )
+        await self._emit_status_update()
+
+    # --- Decky Lifecycle Hooks ---
+
+    async def _main(self) -> None:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._launcher is not None
+        assert self._notifications is not None
+
+        self._running = True
+        settings = self._settings_mgr.current
+        session = self._detect_session()
+        self._last_session = session
+
+        self._logger.info(
+            "Decky Discord Integration v%s loaded (distro=%s, hw=%s, session=%s/%s)",
+            __version__,
+            self._identity.distro_name if self._identity else "unknown",
+            self._identity.hardware_hint if self._identity else "unknown",
+            session.mode,
+            session.desktop_env,
+        )
+
+        if session.is_desktop:
+            # Never keep headless Discord alive or own D-Bus notifications in Desktop Mode
+            if self._launcher.has_headless_instance():
+                await self._launcher.stop_headless_only(settings)
+        else:
+            if settings.notifications_enabled:
+                await self._notifications.start()
+            if settings.background_enabled and settings.auto_start_discord:
+                self._spawn_bg_task(
+                    self._start_discord_after_notifications(),
+                    name="ddi-boot-discord-start",
+                )
+
+        # Warm Discord's official detectable games catalog in background (tracked task)
+        if self._catalog is not None:
+            self._spawn_bg_task(self._catalog.ensure_loaded(), name="ddi-catalog-warm")
+
+        self._supervisor_task = asyncio.create_task(
+            self._supervisor_loop(), name="ddi-supervisor"
+        )
+
+    async def _unload(self) -> None:
+        self._running = False
+        for task in list(self._background_tasks):
+            task.cancel()
+        if self._background_tasks:
+            await asyncio.gather(*self._background_tasks, return_exceptions=True)
+            self._background_tasks.clear()
+
+        if self._supervisor_task:
+            self._supervisor_task.cancel()
+            try:
+                await self._supervisor_task
+            except asyncio.CancelledError:
+                pass
+            self._supervisor_task = None
+
+        if self._notifications:
+            await self._notifications.stop()
+        if self._presence:
+            await self._presence.clear_game()
+        if self._ipc:
+            await self._ipc.close()
+        if self._launcher and self._launcher.has_headless_instance():
+            await self._launcher.stop_headless_only(
+                self._settings_mgr.current if self._settings_mgr else None
+            )
+        self._logger.info("Decky Discord Integration unloaded cleanly.")
+
+    async def _migration(self) -> None:
+        self._logger.info("Decky Discord Integration migration check complete.")
+
+    # --- Frontend Callable Methods ---
+
+    async def get_settings(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        return self._settings_mgr.current.to_dict()
+
+    async def _apply_settings_side_effects(self, prev: Any, updated: Any) -> None:
+        """Reconcile all running modules cleanly after update_settings() or reset_settings()."""
+        assert self._presence is not None
+        assert self._notifications is not None
+        assert self._launcher is not None
+        assert self._voice is not None
+
+        session = self._detect_session()
+        self._last_session = session
+
+        self._notifications.set_rate_limit_ms(updated.notification_rate_limit_ms)
+        if not session.is_desktop:
+            if updated.notifications_enabled and not self._notifications.get_status()["enabled"]:
+                await self._notifications.start()
+                await self._notifications.wait_until_ready(timeout=1.5)
+            elif not updated.notifications_enabled and self._notifications.get_status()["enabled"]:
+                await self._notifications.stop()
+        elif self._notifications.get_status()["enabled"]:
+            await self._notifications.stop()
+
+        if not updated.suppress_discord_sounds and prev.suppress_discord_sounds:
+            await self._launcher.audio.apply_mute(muted=False, voice_active=False)
+
+        if not updated.background_enabled and prev.background_enabled:
+            if self._launcher.has_headless_instance():
+                await self._launcher.stop_headless_only(updated)
+
+        self._voice.configure(
+            enabled_in_settings=updated.voice_module_enabled,
+            krisp_preferred=updated.voice_krisp_preferred,
+        )
+
+        self._presence.icons.clear_cache()
+        if updated.presence_enabled:
+            await self._presence.ensure_connected(updated)
+        await self._presence.sync(updated)
+
+    async def update_settings(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+
+        prev = self._settings_mgr.current
+        updated = self._settings_mgr.update(patch)
+        await self._apply_settings_side_effects(prev, updated)
+        await self._emit_status_update()
+        return updated.to_dict()
+
+    async def reset_settings(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+
+        prev = self._settings_mgr.current
+        updated = self._settings_mgr.reset()
+        await self._apply_settings_side_effects(prev, updated)
+        await self._emit_status_update()
+        return updated.to_dict()
+
+    async def get_status(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._identity is not None
+        assert self._launcher is not None
+        assert self._presence is not None
+        assert self._notifications is not None
+        assert self._voice is not None
+
+        settings = self._settings_mgr.current
+        session = self._detect_session()
+        self._last_session = session
+        voice_state = await self._voice.get_state()
+
+        # Redact API keys from periodic status broadcasts (full settings are fetched via get_settings)
+        safe_settings = settings.to_dict()
+        has_sgdb_key = bool(safe_settings.get("steamgriddb_api_key"))
+        safe_settings["steamgriddb_api_key"] = ""
+
+        return {
+            "version": __version__,
+            "system": self._identity.to_dict(),
+            "session": session.to_dict(),
+            "discord": await self._launcher.get_status(settings),
+            "presence": self._presence.get_status(settings),
+            "notifications": self._notifications.get_status(),
+            "voice": voice_state.to_dict(),
+            "has_steamgriddb_api_key": has_sgdb_key,
+            "settings": safe_settings,
+        }
+
+    async def start_discord(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._launcher is not None
+        assert self._presence is not None
+
+        session = self._detect_session()
+        self._last_session = session
+        if session.is_desktop:
+            return {
+                "ok": False,
+                "desktop_mode": True,
+                "error": (
+                    f"Modo Escritorio detectado ({session.desktop_env}): la apertura en segundo "
+                    "plano está desactivada para que controles Discord normalmente. Rich Presence sigue activo."
+                ),
+            }
+
+        settings = self._settings_mgr.current
+        if settings.notifications_enabled and self._notifications is not None:
+            if not self._notifications.get_status()["enabled"]:
+                await self._notifications.start()
+            await self._notifications.wait_until_ready(timeout=2.5)
+        result = await self._launcher.start(settings)
+        if result.get("ok") and settings.presence_enabled:
+            # Electron Discord can take 10-25s to cold-boot and open discord-ipc-0
+            self._spawn_bg_task(self._delayed_presence_sync(), name="ddi-delayed-sync")
+        await self._emit_status_update()
+        return result
+
+    async def _delayed_presence_sync(self) -> None:
+        for delay in (2.0, 3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0):
+            await asyncio.sleep(delay)
+            if not self._running or not self._presence or not self._settings_mgr:
+                return
+            settings = self._settings_mgr.current
+            if not settings.presence_enabled:
+                return
+            await self._reconcile_backend_game(settings)
+            if self._presence.current_game is not None:
+                ok = await self._presence.sync(settings)
+            else:
+                ok = await self._presence.ensure_connected(settings)
+            if ok:
+                await self._emit_status_update()
+                return
+
+    async def reconnect_ipc(self) -> Dict[str, Any]:
+        """Force immediate IPC reconnect, backend game check, and Rich Presence push."""
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._presence is not None
+        assert self._ipc is not None
+
+        settings = self._settings_mgr.current
+        self._presence.icons.clear_cache()
+        await self._ipc.close()
+        await self._reconcile_backend_game(settings)
+        if self._presence.current_game is not None:
+            ok = await self._presence.sync(settings)
+        else:
+            ok = await self._presence.ensure_connected(settings)
+        if ok:
+            self._last_presence_push_mono = time.monotonic()
+        await self._emit_status_update()
+        return {"ok": ok, "presence": self._presence.get_status(settings)}
+
+    async def stop_discord(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._launcher is not None
+        assert self._presence is not None
+        assert self._ipc is not None
+
+        session = self._detect_session()
+        self._last_session = session
+        if session.is_desktop and not self._launcher.has_headless_instance():
+            return {
+                "ok": False,
+                "desktop_mode": True,
+                "error": (
+                    f"Modo Escritorio detectado ({session.desktop_env}): puedes cerrar o gestionar "
+                    "Discord directamente desde tu escritorio."
+                ),
+            }
+
+        await self._presence.clear_game()
+        await self._ipc.close()
+        result = await self._launcher.stop(self._settings_mgr.current)
+        await self._emit_status_update()
+        return result
+
+    async def report_running_game(
+        self,
+        app_id: str = "",
+        title: str = "",
+        is_steam_game: bool = True,
+        icon_url: str = "",
+    ) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._presence is not None
+
+        settings = self._settings_mgr.current
+        if not app_id or not title:
+            self._frontend_game_active = False
+            # Before clearing, check if backend /proc still sees an active Steam game
+            detected = (
+                await asyncio.to_thread(self._steam_detector.detect_running_game)
+                if self._steam_detector
+                else None
+            )
+            if detected is not None:
+                ok = await self._presence.set_game(
+                    app_id=detected.app_id,
+                    title=detected.title,
+                    is_steam_game=detected.is_steam_game,
+                    settings=settings,
+                    source="backend_proc",
+                )
+            else:
+                ok = await self._presence.clear_game(settings)
+        else:
+            self._frontend_game_active = True
+            ok = await self._presence.set_game(
+                app_id=str(app_id),
+                title=str(title),
+                is_steam_game=bool(is_steam_game),
+                settings=settings,
+                explicit_icon_url=icon_url or None,
+                source="steam_ui",
+            )
+        if ok:
+            self._last_presence_push_mono = time.monotonic()
+        await self._emit_status_update()
+        return {"ok": ok, "presence": self._presence.get_status(settings)}
+
+    async def send_test_notification(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        settings = self._settings_mgr.current
+        if not settings.notifications_enabled:
+            return {
+                "ok": False,
+                "message": "Activa primero las notificaciones en Modo Juego.",
+            }
+        notif = DiscordNotification(
+            id=int(time.time()) % 100000,
+            title="Discord · Prueba silenciosa",
+            body="Así aparecerán tus notificaciones de Discord en Modo Juego (sin sonido).",
+            app_name="Discord",
+            timestamp=int(time.time()),
+        )
+        await self._on_discord_notification(notif)
+        return {"ok": True}
+
+    # --- Voice TBA v1.1.0 Callable Stubs ---
+
+    async def get_voice_state(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._voice is not None
+        return (await self._voice.get_state()).to_dict()
+
+    async def voice_action(self, action: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._voice is not None
+        data = payload or {}
+        if action == "join":
+            return await self._voice.join_channel(str(data.get("channel_id", "")))
+        if action == "leave":
+            return await self._voice.leave_channel()
+        if action == "mute":
+            return await self._voice.set_mic_muted(bool(data.get("muted", False)))
+        if action == "deafen":
+            return await self._voice.set_audio_deafened(bool(data.get("deafened", False)))
+        if action == "krisp":
+            return await self._voice.set_krisp_enabled(bool(data.get("enabled", True)))
+        return {"ok": False, "tba": True, "target_version": "1.1.0", "action": action}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <circle cx="256" cy="256" r="240" fill="#18191C" stroke="#FFFFFF" stroke-width="14"/>
+  <!-- Monochrome HTPC: living-room display + horizontal media/gaming console box -->
+  <!-- TV / Display frame -->
+  <rect x="112" y="114" width="288" height="168" rx="18" stroke="#FFFFFF" stroke-width="16" fill="#FFFFFF" fill-opacity="0.08"/>
+  <!-- Minimal gamepad glyph centered on screen -->
+  <path d="M214 198 C214 176 232 168 256 168 C280 168 298 176 298 198 L306 220 C309 230 299 238 290 232 L276 222 H236 L222 232 C213 238 203 230 206 220 Z" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="round" fill="none"/>
+  <circle cx="236" cy="196" r="6" fill="#FFFFFF"/>
+  <circle cx="276" cy="196" r="6" fill="#FFFFFF"/>
+  <!-- Display neck -->
+  <line x1="256" y1="282" x2="256" y2="312" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
+  <!-- Horizontal HTPC chassis beneath display -->
+  <rect x="124" y="312" width="264" height="72" rx="16" stroke="#FFFFFF" stroke-width="16" fill="#18191C"/>
+  <!-- Power button + drive/vent lines -->
+  <circle cx="164" cy="348" r="11" fill="#FFFFFF"/>
+  <line x1="202" y1="348" x2="294" y2="348" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="330" cy="348" r="6" fill="#FFFFFF"/>
+  <circle cx="352" cy="348" r="6" fill="#FFFFFF"/>
+</svg>

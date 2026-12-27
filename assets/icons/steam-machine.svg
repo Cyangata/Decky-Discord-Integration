@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Outer circular badge -->
+  <circle cx="256" cy="256" r="240" fill="#18191C" stroke="#FFFFFF" stroke-width="14"/>
+
+  <!-- Valve Steam Machine — uniform solid white monochrome front with dark cutouts -->
+
+  <!-- Subtle low-profile feet under bottom corners -->
+  <rect x="132" y="392" width="38" height="8" rx="1.5" fill="#FFFFFF" fill-opacity="0.72"/>
+  <rect x="342" y="392" width="38" height="8" rx="1.5" fill="#FFFFFF" fill-opacity="0.72"/>
+
+  <!-- Upper clean monolithic magnetic faceplate (sharp corners, flush 116..396) -->
+  <rect
+    x="116"
+    y="112"
+    width="280"
+    height="212"
+    rx="3"
+    fill="#FFFFFF"
+  />
+
+  <!-- Crisp dark horizontal groove separating upper faceplate & lower I/O bar -->
+  <rect x="116" y="324" width="280" height="14" fill="#18191C"/>
+
+  <!-- Lower front I/O bar (uniform solid white, flush 116..396 with upper faceplate) -->
+  <rect
+    x="116"
+    y="338"
+    width="280"
+    height="54"
+    rx="3"
+    fill="#FFFFFF"
+  />
+
+  <!-- USB-A Port #1 (dark cutout with white inner tongue) -->
+  <rect x="134" y="356" width="34" height="18" rx="1.5" fill="#18191C"/>
+  <rect x="139" y="361" width="24" height="4" fill="#FFFFFF"/>
+
+  <!-- USB-A Port #2 (dark cutout with white inner tongue) -->
+  <rect x="186" y="356" width="34" height="18" rx="1.5" fill="#18191C"/>
+  <rect x="191" y="361" width="24" height="4" fill="#FFFFFF"/>
+
+  <!-- microSD Card Slot (centered dark cutout) -->
+  <rect x="243" y="362" width="26" height="7" rx="1.5" fill="#18191C"/>
+
+  <!-- Status LED indicator dot (dark cutout) -->
+  <circle cx="330" cy="365" r="5" fill="#18191C"/>
+
+  <!-- Circular Power Button (crisp dark ring cutout) -->
+  <circle cx="364" cy="365" r="13.5" fill="none" stroke="#18191C" stroke-width="5"/>
+</svg>

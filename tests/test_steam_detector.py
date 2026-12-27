@@ -1,0 +1,91 @@
+"""Tests for native Linux /proc + Steam appmanifest_*.acf game auto-detector."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "py_modules"))
+
+from ddi.steam_detector import (
+    SteamProcessDetector,
+    parse_appmanifest_name,
+    parse_library_folders_vdf,
+)
+
+
+class TestSteamDetector(unittest.TestCase):
+    def test_parse_vdf_and_acf(self) -> None:
+        vdf = """
+"libraryfolders"
+{
+\t"0"
+\t{
+\t\t"path"\t\t"/home/deck/.local/share/Steam"
+\t}
+\t"1"
+\t{
+\t\t"path"\t\t"/run/media/mmcblk0p1/SteamLibrary"
+\t}
+}
+"""
+        libs = parse_library_folders_vdf(vdf)
+        self.assertEqual(
+            libs,
+            ["/home/deck/.local/share/Steam", "/run/media/mmcblk0p1/SteamLibrary"],
+        )
+
+        acf = '"AppState"\n{\n\t"appid"\t\t"2142790"\n\t"name"\t\t"Fields of Mistria"\n}\n'
+        self.assertEqual(parse_appmanifest_name(acf), "Fields of Mistria")
+
+    def test_detect_running_game_on_sd_library_and_ignore_proton(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            sd_lib = os.path.join(tmp, "sd_library")
+            proc = os.path.join(tmp, "proc")
+
+            os.makedirs(os.path.join(home, ".local", "share", "Steam", "steamapps"))
+            os.makedirs(os.path.join(sd_lib, "steamapps"))
+            os.makedirs(os.path.join(proc, "500"))
+            os.makedirs(os.path.join(proc, "501"))
+
+            with open(
+                os.path.join(home, ".local", "share", "Steam", "steamapps", "libraryfolders.vdf"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
+                fh.write(f'"libraryfolders"\n{{\n"0"\n{{\n"path"\t"{sd_lib}"\n}}\n}}\n')
+
+            with open(
+                os.path.join(sd_lib, "steamapps", "appmanifest_2142790.acf"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
+                fh.write('"AppState"\n{\n"appid"\t"2142790"\n"name"\t"Fields of Mistria"\n}\n')
+
+            # Process 500: Proton Experimental (should be ignored)
+            with open(os.path.join(proc, "500", "environ"), "wb") as fh:
+                fh.write(b"SteamAppId=1493710\x00HOME=/home/deck\x00")
+            with open(os.path.join(proc, "500", "cmdline"), "wb") as fh:
+                fh.write(b"proton\x00")
+
+            # Process 501: Actual game running
+            with open(os.path.join(proc, "501", "environ"), "wb") as fh:
+                fh.write(b"SteamAppId=2142790\x00HOME=/home/deck\x00")
+            with open(os.path.join(proc, "501", "cmdline"), "wb") as fh:
+                fh.write(b"/games/FieldsOfMistria.exe\x00")
+
+            detector = SteamProcessDetector(user_home=home, proc_root=proc)
+            detected = detector.detect_running_game()
+            self.assertIsNotNone(detected)
+            assert detected is not None
+            self.assertEqual(detected.app_id, "2142790")
+            self.assertEqual(detected.title, "Fields of Mistria")
+            self.assertTrue(detected.is_steam_game)
+
+
+if __name__ == "__main__":
+    unittest.main()

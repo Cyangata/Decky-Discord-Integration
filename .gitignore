@@ -1,0 +1,14 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+*.zip
+.pytest_cache/
+.venv/
+*.log
+.local_settings/
+.local_runtime/
+.local_logs/
+.DS_Store
+*.swp

@@ -1,0 +1,11 @@
+{
+  "name": "Decky Discord Integration",
+  "author": "Decky Discord Integration Contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["discord", "rich-presence", "notifications", "social", "bazzite", "steamos"],
+    "description": "Ejecuta Discord (Flatpak) de forma invisible en segundo plano en Modo Juego, reporta Rich Presence con juego y distro/dispositivo (Bazzite, SteamOS, Steam Deck, Steam Machine, HTPC), y muestra notificaciones silenciosas en Steam.",
+    "image": "https://raw.githubusercontent.com/decky-discord-integration/decky-discord-integration/main/assets/icons/discord-mark.png"
+  }
+}

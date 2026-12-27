@@ -1,0 +1,173 @@
+"""Tests for OS/hardware identity detection, Rich Presence formatting, and atomic settings."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "py_modules"))
+
+from ddi.identity import (
+    detect_system_identity,
+    format_presence_texts,
+    resolve_platform_badge,
+    sanitize_discord_text,
+)
+from ddi.settings import PluginSettings, SettingsManager
+
+
+class TestIdentity(unittest.TestCase):
+    def _detect_with_files(self, os_release: str, product: str = "", board: str = ""):
+        with tempfile.TemporaryDirectory() as tmp:
+            os_rel = os.path.join(tmp, "os-release")
+            prod = os.path.join(tmp, "product_name")
+            brd = os.path.join(tmp, "board_name")
+            with open(os_rel, "w", encoding="utf-8") as fh:
+                fh.write(os_release)
+            with open(prod, "w", encoding="utf-8") as fh:
+                fh.write(product)
+            with open(brd, "w", encoding="utf-8") as fh:
+                fh.write(board)
+            return detect_system_identity(
+                os_release_paths=(os_rel,),
+                dmi_product_path=prod,
+                dmi_board_path=brd,
+            )
+
+    def test_detect_bazzite_deck(self) -> None:
+        ident = self._detect_with_files(
+            'NAME="Bazzite"\nID=bazzite\nPRETTY_NAME="Bazzite 41 (FROM Fedora Kinoite)"\n',
+            product="Galileo",
+        )
+        self.assertTrue(ident.is_bazzite)
+        self.assertFalse(ident.is_steamos)
+        self.assertEqual(ident.distro_name, "Bazzite")
+        self.assertEqual(ident.distro_icon_slug, "bazzite")
+        self.assertEqual(ident.hardware_hint, "steam_deck")
+
+    def test_detect_steamos_jupiter(self) -> None:
+        ident = self._detect_with_files(
+            'NAME="SteamOS"\nID=steamos\nPRETTY_NAME="SteamOS 3.6.20"\n',
+            product="Jupiter",
+        )
+        self.assertTrue(ident.is_steamos)
+        self.assertEqual(ident.distro_name, "SteamOS")
+        self.assertEqual(ident.distro_icon_slug, "steamos")
+        self.assertEqual(ident.hardware_hint, "steam_deck")
+
+    def test_detect_steam_machine_and_htpc(self) -> None:
+        sm = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n', product="Steam Machine")
+        self.assertEqual(sm.hardware_hint, "steam_machine")
+
+        htpc = self._detect_with_files('ID=fedora\nNAME="Fedora Linux 42 (Workstation)"\n', product="Custom HTPC")
+        self.assertEqual(htpc.distro_name, "Fedora")
+        self.assertEqual(htpc.hardware_hint, "htpc")
+
+    def test_format_all_presence_modes(self) -> None:
+        bazzite = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n')
+
+        details, state = format_presence_texts("Fields of Mistria", "distro", bazzite, "en")
+        self.assertEqual(details, "Fields of Mistria en Bazzite")
+        self.assertEqual(state, "Modo Juego · Bazzite")
+
+        details_en, state_en = format_presence_texts("Fields of Mistria", "distro", bazzite, "on")
+        self.assertEqual(details_en, "Fields of Mistria on Bazzite")
+        self.assertEqual(state_en, "Gaming Mode · Bazzite")
+
+        d_deck, _ = format_presence_texts("Fields of Mistria", "steam_deck", bazzite, "en")
+        self.assertEqual(d_deck, "Fields of Mistria en Steam Deck")
+
+        d_sm, _ = format_presence_texts("Fields of Mistria", "steam_machine", bazzite, "en")
+        self.assertEqual(d_sm, "Fields of Mistria en Steam Machine")
+
+        d_htpc, _ = format_presence_texts("Fields of Mistria", "htpc", bazzite, "en")
+        self.assertEqual(d_htpc, "Fields of Mistria en HTPC")
+
+        d_only, s_only = format_presence_texts("Fields of Mistria", "game_only", bazzite, "en")
+        self.assertEqual(d_only, "Fields of Mistria")
+        self.assertIsNone(s_only)
+
+    def test_platform_badges_asset_key_and_external_url(self) -> None:
+        bazzite = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n')
+
+        label, img, slug = resolve_platform_badge("htpc", bazzite, "asset_key")
+        self.assertEqual((label, img, slug), ("HTPC", "device_htpc", "htpc"))
+
+        label2, img2, slug2 = resolve_platform_badge(
+            "steam_machine",
+            bazzite,
+            "external_url",
+            "https://cdn.example.com/icons/",
+        )
+        self.assertEqual(
+            (label2, img2, slug2),
+            ("Steam Machine", "https://cdn.example.com/icons/steam-machine.png", "steam-machine"),
+        )
+
+        self.assertEqual(resolve_platform_badge("game_only", bazzite), (None, None, None))
+
+    def test_sanitize_discord_text_bounds(self) -> None:
+        self.assertEqual(len(sanitize_discord_text("A")), 2)
+        long_str = sanitize_discord_text("X" * 200, max_len=128)
+        self.assertLessEqual(len(long_str), 128)
+        self.assertTrue(long_str.endswith("…"))
+
+
+class TestSettingsManager(unittest.TestCase):
+    def test_atomic_save_validation_and_corruption_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = SettingsManager(tmp)
+            loaded = mgr.load()
+            self.assertEqual(loaded.presence_mode, "distro")
+            self.assertFalse(loaded.auto_start_discord)
+
+            updated = mgr.update(
+                {
+                    "presence_mode": "htpc",
+                    "notification_duration_ms": 999999,  # should clamp to 15000
+                    "discord_client_id": "not-digits!!",  # invalid -> empty default (primary catalog mode)
+                    "headless_backend": "invalid_backend",  # should fall back to auto
+                    "voice_module_enabled": True,
+                }
+            )
+            self.assertEqual(updated.presence_mode, "htpc")
+            self.assertEqual(updated.notification_duration_ms, 15000)
+            self.assertEqual(updated.discord_client_id, "")
+            self.assertFalse(updated.use_custom_client_id)
+            self.assertEqual(updated.headless_backend, "auto")
+            self.assertTrue(updated.voice_module_enabled)
+
+            # Retired/deleted IDs must clear cleanly instead of being forced
+            migrated = mgr.update({"discord_client_id": "1586535849888055419", "use_custom_client_id": True})
+            self.assertEqual(migrated.discord_client_id, "")
+            self.assertFalse(migrated.use_custom_client_id)
+
+            # Valid custom numeric Discord Application ID persists AND can be cleared cleanly!
+            valid_cid = mgr.update({"discord_client_id": "123456789012345678", "use_custom_client_id": True})
+            self.assertEqual(valid_cid.discord_client_id, "123456789012345678")
+            self.assertTrue(valid_cid.use_custom_client_id)
+
+            cleared = mgr.update({"discord_client_id": "", "use_custom_client_id": False})
+            self.assertEqual(cleared.discord_client_id, "")
+            self.assertFalse(cleared.use_custom_client_id)
+
+            # Reload from disk
+            mgr2 = SettingsManager(tmp)
+            reloaded = mgr2.load()
+            self.assertEqual(reloaded.presence_mode, "htpc")
+            self.assertEqual(reloaded.notification_duration_ms, 15000)
+
+            # Corrupt file on disk -> should back up and restore defaults cleanly
+            with open(mgr2.settings_path, "w", encoding="utf-8") as fh:
+                fh.write("{broken json")
+            recovered = mgr2.load()
+            self.assertEqual(recovered.presence_mode, "distro")
+            corrupt_backups = [f for f in os.listdir(tmp) if ".corrupt." in f]
+            self.assertEqual(len(corrupt_backups), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

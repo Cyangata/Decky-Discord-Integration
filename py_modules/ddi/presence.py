@@ -1,0 +1,735 @@
+"""Game artwork resolver and Rich Presence coordinator."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, asdict
+import json
+import logging
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, Optional, Tuple
+
+from .catalog import DiscordAppCatalog, OFFICIAL_STEAM_APP_ID
+from .identity import (
+    ASSET_KEYS,
+    SystemIdentity,
+    format_presence_texts,
+    resolve_platform_badge,
+    sanitize_discord_text,
+)
+from .ipc import DiscordIPCClient, DiscordIPCError
+from .settings import PluginSettings, is_safe_public_https_url
+
+MAX_CACHE_ENTRIES = 256
+
+
+def _bounded_set(cache: Dict[str, Any], key: str, value: Any) -> None:
+    if len(cache) >= MAX_CACHE_ENTRIES and key not in cache:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
+STEAM_CDN_TEMPLATES = (
+    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900.jpg",
+    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg",
+    "https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
+)
+
+# Verified live permanent HIGH-CONTRAST WHITE/BRIGHT PNG fallback URLs so small
+# platform badges remain crisp and legible on Discord's default dark theme
+# (used automatically when no custom Discord Art Assets or hosted URL exist).
+PUBLIC_FALLBACK_ICON_URLS: Dict[str, str] = {
+    "bazzite": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a7/Bazzite_Logo.svg/500px-Bazzite_Logo.svg.png",
+    "steamos": "https://img.icons8.com/ios-filled/256/ffffff/steam.png",
+    "steam-deck": "https://img.icons8.com/ios-filled/256/ffffff/steam-deck.png",
+    "steam-machine": "https://img.icons8.com/ios-filled/256/ffffff/sugar-cube.png",
+    "htpc": "https://img.icons8.com/ios-filled/256/ffffff/tv.png",
+    "linux": "https://img.icons8.com/ios-filled/256/ffffff/linux.png",
+    "discord-mark": "https://img.icons8.com/ios-filled/256/ffffff/controller.png",
+}
+
+
+@dataclass
+class GameSession:
+    app_id: str
+    title: str
+    is_steam_game: bool = True
+    started_at: int = 0
+    icon_url: Optional[str] = None
+    source: str = "steam_ui"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+class GameArtworkResolver:
+    """Resolves game cover/icon HTTPS URLs for Discord Rich Presence `large_image`."""
+
+    def __init__(
+        self,
+        probe_urls: bool = True,
+        timeout: float = 3.0,
+        logger: Optional[logging.Logger] = None,
+    ) -> None:
+        self.probe_urls = probe_urls
+        self.timeout = timeout
+        self.logger = logger or logging.getLogger("ddi.artwork")
+        self._cache: Dict[str, Optional[str]] = {}
+        self._unverified_keys: set[str] = set()
+
+    def clear_unverified(self) -> None:
+        """Drop offline/unverified fallback entries so artwork upgrades once Wi-Fi returns."""
+        for key in list(self._unverified_keys):
+            self._cache.pop(key, None)
+        self._unverified_keys.clear()
+
+    def is_unverified(self, app_id: str, title: str, is_steam_game: bool) -> bool:
+        return f"{app_id}:{title}:{is_steam_game}" in self._unverified_keys
+
+    def _head_ok(self, url: str) -> bool:
+        req = urllib.request.Request(
+            url,
+            method="HEAD",
+            headers={"User-Agent": "DeckyDiscordIntegration/1.0.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return 200 <= resp.status < 400
+        except Exception:
+            return False
+
+    def _query_steam_store_api(self, app_id: str) -> Optional[str]:
+        """Fallback for 2024-2026 Steam apps whose CDN artwork uses content-hashed URLs."""
+        url = f"https://store.steampowered.com/api/appdetails?appids={app_id}"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "DeckyDiscordIntegration/1.0.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            entry = data.get(str(app_id)) or {}
+            if not entry.get("success"):
+                return None
+            info = entry.get("data") or {}
+            for key in ("header_image", "capsule_image", "capsule_imagev5"):
+                val = info.get(key)
+                if isinstance(val, str) and val.startswith(("https://", "http://")):
+                    return val
+        except Exception as exc:
+            self.logger.debug("Steam Store API artwork lookup failed for %s: %s", app_id, exc)
+        return None
+
+    def _query_steamgriddb(self, title: str, api_key: str) -> Optional[str]:
+        if not api_key or not title:
+            return None
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "DeckyDiscordIntegration/1.0.0",
+        }
+        try:
+            encoded = urllib.parse.quote(title)
+            search_url = f"https://www.steamgriddb.com/api/v2/search/autocomplete/{encoded}"
+            req = urllib.request.Request(search_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            matches = data.get("data") or []
+            if not matches:
+                return None
+            sgdb_id = matches[0].get("id")
+            if not sgdb_id:
+                return None
+
+            icons_url = f"https://www.steamgriddb.com/api/v2/icons/game/{sgdb_id}"
+            req2 = urllib.request.Request(icons_url, headers=headers)
+            with urllib.request.urlopen(req2, timeout=self.timeout) as resp2:
+                icons_data = json.loads(resp2.read().decode("utf-8"))
+            for item in icons_data.get("data") or []:
+                url = item.get("url")
+                if isinstance(url, str) and url.startswith("https://") and not url.endswith(".ico"):
+                    return url
+
+            grids_url = f"https://www.steamgriddb.com/api/v2/grids/game/{sgdb_id}"
+            req3 = urllib.request.Request(grids_url, headers=headers)
+            with urllib.request.urlopen(req3, timeout=self.timeout) as resp3:
+                grids_data = json.loads(resp3.read().decode("utf-8"))
+            for item in grids_data.get("data") or []:
+                url = item.get("url")
+                if isinstance(url, str) and url.startswith("https://"):
+                    return url
+        except Exception as exc:
+            self.logger.debug("SteamGridDB lookup failed for %s: %s", title, exc)
+        return None
+
+    async def resolve(
+        self,
+        app_id: str,
+        title: str,
+        is_steam_game: bool,
+        steamgriddb_api_key: str = "",
+        explicit_icon_url: Optional[str] = None,
+    ) -> Optional[str]:
+        if explicit_icon_url and is_safe_public_https_url(explicit_icon_url):
+            return explicit_icon_url
+
+        cache_key = f"{app_id}:{title}:{is_steam_game}"
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+
+        resolved: Optional[str] = None
+        verified = False
+
+        # Official Steam numeric AppIDs (< 2^31; shortcuts use large 32-bit CRC IDs)
+        if is_steam_game and app_id.isdigit() and 0 < int(app_id) < 2_000_000_000:
+            if self.probe_urls:
+                for tmpl in STEAM_CDN_TEMPLATES:
+                    candidate = tmpl.format(app_id=app_id)
+                    ok = await asyncio.to_thread(self._head_ok, candidate)
+                    if ok:
+                        resolved = candidate
+                        verified = True
+                        break
+                if resolved is None:
+                    resolved = await asyncio.to_thread(self._query_steam_store_api, app_id)
+                    if resolved is not None:
+                        verified = True
+            else:
+                verified = True
+            # Even offline or if HEAD is blocked, Steam's header.jpg URL is still valid for Discord's proxy
+            if resolved is None:
+                resolved = STEAM_CDN_TEMPLATES[1].format(app_id=app_id)
+
+        if resolved is None and steamgriddb_api_key:
+            resolved = await asyncio.to_thread(
+                self._query_steamgriddb, title, steamgriddb_api_key
+            )
+            if resolved is not None:
+                verified = True
+
+        _bounded_set(self._cache, cache_key, resolved)
+        if not verified:
+            self._unverified_keys.add(cache_key)
+        else:
+            self._unverified_keys.discard(cache_key)
+        return resolved
+
+
+class PlatformIconResolver:
+    """
+    3-tier smart badge icon resolver so platform/machine icons ALWAYS render:
+      1. Uploaded Discord Application Art Asset (if present on client_id)
+      2. Hosted HTTPS monochrome PNG at settings.icon_base_url (if HTTP 200)
+      3. Built-in verified public PNG fallback URL (zero-config guarantee)
+    """
+
+    def __init__(
+        self,
+        probe_network: bool = True,
+        timeout: float = 3.0,
+        logger: Optional[logging.Logger] = None,
+    ) -> None:
+        self.probe_network = probe_network
+        self.timeout = timeout
+        self.logger = logger or logging.getLogger("ddi.icon_resolver")
+        self._app_assets_cache: Dict[str, set[str]] = {}
+        self._url_ok_cache: Dict[str, bool] = {}
+
+    def clear_cache(self) -> None:
+        self._app_assets_cache.clear()
+        self._url_ok_cache.clear()
+
+    def _fetch_app_asset_names(self, client_id: str) -> set[str]:
+        if not client_id or not client_id.isdigit():
+            return set()
+        if client_id in self._app_assets_cache:
+            return self._app_assets_cache[client_id]
+        url = f"https://discord.com/api/v10/oauth2/applications/{client_id}/assets"
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "DeckyDiscordIntegration/1.0.0"}
+        )
+        names: set[str] = set()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                items = json.loads(resp.read().decode("utf-8"))
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and isinstance(item.get("name"), str):
+                        names.add(item["name"])
+        except Exception as exc:
+            self.logger.debug("Could not query Discord assets for %s: %s", client_id, exc)
+        _bounded_set(self._app_assets_cache, client_id, names)
+        return names
+
+    def _check_url_ok(self, url: str) -> bool:
+        if not is_safe_public_https_url(url):
+            return False
+        if url in self._url_ok_cache:
+            return self._url_ok_cache[url]
+        req = urllib.request.Request(
+            url,
+            method="HEAD",
+            headers={"User-Agent": "DeckyDiscordIntegration/1.0.0"},
+        )
+        ok = False
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                ok = 200 <= resp.status < 400
+        except Exception:
+            ok = False
+        _bounded_set(self._url_ok_cache, url, ok)
+        return ok
+
+    async def resolve_small_image(
+        self,
+        slug: Optional[str],
+        settings: PluginSettings,
+        active_client_id: Optional[str] = None,
+    ) -> Optional[str]:
+        if not slug:
+            return None
+
+        asset_key = ASSET_KEYS.get(slug, "distro_linux")
+        hosted_url = (
+            f"{settings.icon_base_url.rstrip('/')}/{slug}.png"
+            if settings.icon_base_url
+            else ""
+        )
+
+        # In offline/unit-test mode without network probing, respect configured mode directly
+        if not self.probe_network:
+            if settings.icon_asset_mode == "external_url" and hosted_url:
+                return hosted_url
+            return asset_key
+
+        # Tier 1: Uploaded Art Asset on the active Discord Application ID (if custom app has it)
+        target_cid = active_client_id or settings.discord_client_id
+        if settings.icon_asset_mode == "asset_key" and target_cid:
+            uploaded = await asyncio.to_thread(
+                self._fetch_app_asset_names, target_cid
+            )
+            if asset_key in uploaded:
+                return asset_key
+
+        # Tier 2: Custom hosted monochrome PNG (e.g., repo raw URL)
+        if hosted_url:
+            if await asyncio.to_thread(self._check_url_ok, hosted_url):
+                return hosted_url
+
+        # Tier 3: Guaranteed live public PNG fallback so icons NEVER disappear
+        return PUBLIC_FALLBACK_ICON_URLS.get(slug) or PUBLIC_FALLBACK_ICON_URLS["linux"]
+
+
+class PresenceManager:
+    """Coordinates active Steam game state with Discord Rich Presence over Local IPC."""
+
+    def __init__(
+        self,
+        ipc_client: DiscordIPCClient,
+        identity: SystemIdentity,
+        artwork_resolver: Optional[GameArtworkResolver] = None,
+        icon_resolver: Optional[PlatformIconResolver] = None,
+        catalog: Optional[DiscordAppCatalog] = None,
+        logger: Optional[logging.Logger] = None,
+    ) -> None:
+        self.ipc = ipc_client
+        self.identity = identity
+        self.artwork = artwork_resolver or GameArtworkResolver()
+        self.icons = icon_resolver or PlatformIconResolver(
+            probe_network=self.artwork.probe_urls, logger=logger
+        )
+        self.catalog = catalog
+        self.logger = logger or logging.getLogger("ddi.presence")
+
+        self._current_game: Optional[GameSession] = None
+        self._last_payload: Optional[Dict[str, Any]] = None
+        self._last_sync_ok: bool = False
+        self._last_error: Optional[str] = None
+        self._active_client_id: str = ipc_client.client_id or OFFICIAL_STEAM_APP_ID
+        self._client_id_source: str = "catalog_steam_fallback"
+        self._sync_lock = asyncio.Lock()
+
+    @property
+    def current_game(self) -> Optional[GameSession]:
+        return self._current_game
+
+    @property
+    def last_payload(self) -> Optional[Dict[str, Any]]:
+        return self._last_payload
+
+    def build_activity_payload(
+        self,
+        game: GameSession,
+        settings: PluginSettings,
+        resolved_game_image: Optional[str],
+        resolved_small_image: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Construct the exact Discord SET_ACTIVITY payload.
+
+        Uses `type: 0` (Playing) and `status_display_type: 2` (DETAILS) so Discord
+        displays "Jugando {details}" (e.g., "Jugando Fields of Mistria en Bazzite"
+        or "Jugando Fields of Mistria") directly in the member list & profile.
+        """
+        details, state = format_presence_texts(
+            game_title=game.title,
+            mode=settings.presence_mode,
+            identity=self.identity,
+            preposition=settings.presence_preposition,
+        )
+
+        activity: Dict[str, Any] = {
+            "type": 0,
+            "status_display_type": 2,
+            "details": details,
+        }
+        if state:
+            activity["state"] = state
+
+        if settings.show_elapsed_time and game.started_at > 0:
+            activity["timestamps"] = {"start": game.started_at}
+
+        assets: Dict[str, str] = {}
+        if settings.show_game_icon:
+            if resolved_game_image:
+                assets["large_image"] = resolved_game_image
+            else:
+                assets["large_image"] = PUBLIC_FALLBACK_ICON_URLS["discord-mark"]
+            assets["large_text"] = sanitize_discord_text(game.title, max_len=128)
+
+        if settings.show_platform_icon:
+            badge_label, default_small_image, _ = resolve_platform_badge(
+                mode=settings.presence_mode,
+                identity=self.identity,
+                icon_asset_mode=settings.icon_asset_mode,
+                icon_base_url=settings.icon_base_url,
+            )
+            chosen_small = resolved_small_image or default_small_image
+            if badge_label and chosen_small:
+                assets["small_image"] = chosen_small
+                assets["small_text"] = sanitize_discord_text(badge_label, max_len=128)
+
+        if assets:
+            activity["assets"] = assets
+
+        return activity
+
+    def preview(self, settings: PluginSettings) -> Dict[str, Any]:
+        """Return a live UI preview of how Rich Presence will appear to friends."""
+        sample_game = self._current_game or GameSession(
+            app_id="2142790",
+            title="Fields of Mistria",
+            is_steam_game=True,
+            started_at=int(time.time()),
+        )
+        details, state = format_presence_texts(
+            game_title=sample_game.title,
+            mode=settings.presence_mode,
+            identity=self.identity,
+            preposition=settings.presence_preposition,
+        )
+        badge_label, small_image, badge_slug = resolve_platform_badge(
+            mode=settings.presence_mode,
+            identity=self.identity,
+            icon_asset_mode=settings.icon_asset_mode,
+            icon_base_url=settings.icon_base_url,
+        )
+        prefix = "Jugando" if settings.presence_preposition == "en" else "Playing"
+        return {
+            "is_sample": self._current_game is None,
+            "headline": f"{prefix} {details}",
+            "details": details,
+            "state": state,
+            "game_title": sample_game.title,
+            "app_id": sample_game.app_id,
+            "platform_label": badge_label,
+            "platform_icon_slug": badge_slug,
+            "small_image": small_image,
+        }
+
+    async def set_game(
+        self,
+        app_id: str,
+        title: str,
+        is_steam_game: bool,
+        settings: PluginSettings,
+        explicit_icon_url: Optional[str] = None,
+        source: str = "steam_ui",
+    ) -> bool:
+        app_id_str = str(app_id).strip()
+        clean_title = (title or "").strip()
+        if not app_id_str or not clean_title:
+            return await self.clear_game(settings)
+
+        # Preserve start timestamp if the same game is still running
+        if self._current_game and self._current_game.app_id == app_id_str:
+            started_at = self._current_game.started_at
+            existing_icon = self._current_game.icon_url
+        else:
+            started_at = int(time.time())
+            existing_icon = None
+
+        icon_url = explicit_icon_url or existing_icon
+        if not icon_url and settings.show_game_icon:
+            icon_url = await self.artwork.resolve(
+                app_id=app_id_str,
+                title=clean_title,
+                is_steam_game=is_steam_game,
+                steamgriddb_api_key=settings.steamgriddb_api_key,
+            )
+
+        self._current_game = GameSession(
+            app_id=app_id_str,
+            title=clean_title,
+            is_steam_game=is_steam_game,
+            started_at=started_at,
+            icon_url=icon_url,
+            source=source,
+        )
+        return await self.sync(settings)
+
+    async def _resolve_target_client_id(
+        self, settings: PluginSettings, game: Optional[GameSession], force_primary: bool = False
+    ) -> Tuple[str, str]:
+        """
+        Primary mode (zero config): resolve game to Discord's official detectable
+        Application ID (by Steam AppID, title, or official Steam fallback).
+        Secondary mode (optional): use user's custom Client ID when enabled.
+        """
+        if (
+            not force_primary
+            and settings.use_custom_client_id
+            and settings.discord_client_id
+            and settings.discord_client_id.isdigit()
+        ):
+            return (settings.discord_client_id, "custom_client_id")
+
+        if self.catalog is not None:
+            if game is not None:
+                return await self.catalog.resolve_for_game(game.app_id, game.title)
+            return (self.catalog.idle_client_id, "catalog_steam_fallback")
+
+        # Unit-test mode without catalog: preserve explicit client_id or official Steam ID
+        cid = settings.discord_client_id or self.ipc.client_id or OFFICIAL_STEAM_APP_ID
+        return (cid, "default")
+
+    async def ensure_connected(self, settings: PluginSettings) -> bool:
+        """Proactively establish Discord IPC handshake even before a game launches."""
+        async with self._sync_lock:
+            if not settings.presence_enabled:
+                return False
+            target_cid, source = await self._resolve_target_client_id(
+                settings, self._current_game
+            )
+            if self.ipc.update_config(target_cid, settings.custom_ipc_socket_path):
+                await self.ipc.close()
+            self._active_client_id = target_cid
+            self._client_id_source = source
+            if self.ipc.connected:
+                return True
+            ok = await self.ipc.connect()
+            if not ok and source == "custom_client_id":
+                # Secondary custom Client ID failed (deleted/invalid/rejected) ->
+                # automatically fall back to Primary Official Discord Catalog!
+                fb_cid, fb_source = await self._resolve_target_client_id(
+                    settings, self._current_game, force_primary=True
+                )
+                self.ipc.update_config(fb_cid, settings.custom_ipc_socket_path)
+                ok = await self.ipc.connect()
+                if ok:
+                    self._active_client_id = fb_cid
+                    self._client_id_source = f"{fb_source}_fallback"
+                    self._last_error = (
+                        "Tu Client ID personalizado fue rechazado por Discord; "
+                        "usando catálogo oficial de Discord automáticamente."
+                    )
+                    return True
+            if not ok:
+                self._last_error = self.ipc.last_error
+            else:
+                self._last_error = None
+            return ok
+
+    async def _send_with_schema_fallback(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Send SET_ACTIVITY; if a Discord build rejects newer fields like
+        `status_display_type`, gracefully retry without it so Rich Presence still works.
+        """
+        try:
+            return await self.ipc.set_activity(payload)
+        except DiscordIPCError as exc:
+            msg = str(exc).lower()
+            if "status_display_type" in payload and (
+                "status_display_type" in msg
+                or "invalid" in msg
+                or "child" in msg
+                or "schema" in msg
+            ):
+                fallback = dict(payload)
+                fallback.pop("status_display_type", None)
+                if not self.ipc.connected:
+                    await self.ipc.connect()
+                self.logger.warning(
+                    "Discord rejected status_display_type; retrying compatible payload."
+                )
+                return await self.ipc.set_activity(fallback)
+            raise
+
+    async def clear_game(self, settings: Optional[PluginSettings] = None) -> bool:
+        self._current_game = None
+        self._last_payload = None
+        async with self._sync_lock:
+            if not self.ipc.connected:
+                self._last_sync_ok = True
+                return True
+            try:
+                await self.ipc.set_activity(None)
+                self._last_sync_ok = True
+                self._last_error = None
+                return True
+            except DiscordIPCError as exc:
+                self._last_sync_ok = False
+                self._last_error = str(exc)
+                return False
+
+    async def refresh_current_game_artwork(self, settings: PluginSettings) -> None:
+        """Re-resolve game artwork if it was previously cached while offline."""
+        cur = self._current_game
+        if cur is None or not settings.show_game_icon:
+            return
+        if self.artwork.is_unverified(cur.app_id, cur.title, cur.is_steam_game):
+            self.artwork.clear_unverified()
+            new_url = await self.artwork.resolve(
+                app_id=cur.app_id,
+                title=cur.title,
+                is_steam_game=cur.is_steam_game,
+                steamgriddb_api_key=settings.steamgriddb_api_key,
+            )
+            if new_url:
+                cur.icon_url = new_url
+
+    async def sync(self, settings: PluginSettings) -> bool:
+        """Push current game presence (or clear it if disabled) to Discord IPC."""
+        async with self._sync_lock:
+            if not settings.presence_enabled:
+                self._last_payload = None
+                if self.ipc.connected:
+                    try:
+                        await self.ipc.set_activity(None)
+                    except DiscordIPCError:
+                        pass
+                self._last_sync_ok = True
+                self._last_error = None
+                return True
+
+            if self._current_game is None:
+                if self.ipc.connected:
+                    try:
+                        await self.ipc.set_activity(None)
+                    except DiscordIPCError:
+                        pass
+                self._last_payload = None
+                self._last_sync_ok = True
+                self._last_error = None
+                return True
+
+            target_cid, cid_source = await self._resolve_target_client_id(
+                settings, self._current_game
+            )
+            if self.ipc.update_config(target_cid, settings.custom_ipc_socket_path):
+                # Clear activity on previous game's App ID before switching IPC handshake
+                if self.ipc.connected:
+                    try:
+                        await self.ipc.set_activity(None)
+                    except DiscordIPCError:
+                        pass
+                await self.ipc.close()
+
+            self._active_client_id = target_cid
+            self._client_id_source = cid_source
+            fallback_warning: Optional[str] = None
+
+            if not self.ipc.connected:
+                connected = await self.ipc.connect()
+                if not connected and cid_source == "custom_client_id":
+                    # Automatic fallback from deleted/invalid custom Client ID to official catalog
+                    fb_cid, fb_source = await self._resolve_target_client_id(
+                        settings, self._current_game, force_primary=True
+                    )
+                    self.ipc.update_config(fb_cid, settings.custom_ipc_socket_path)
+                    connected = await self.ipc.connect()
+                    if connected:
+                        self._active_client_id = fb_cid
+                        self._client_id_source = f"{fb_source}_fallback"
+                        fallback_warning = (
+                            "Tu Client ID personalizado fue rechazado por Discord; "
+                            "usando catálogo oficial de Discord automáticamente."
+                        )
+                if not connected:
+                    self._last_sync_ok = False
+                    self._last_error = self.ipc.last_error
+                    return False
+
+            _, _, badge_slug = resolve_platform_badge(
+                mode=settings.presence_mode,
+                identity=self.identity,
+                icon_asset_mode=settings.icon_asset_mode,
+                icon_base_url=settings.icon_base_url,
+            )
+            resolved_small = (
+                await self.icons.resolve_small_image(
+                    badge_slug, settings, active_client_id=self._active_client_id
+                )
+                if settings.show_platform_icon and badge_slug
+                else None
+            )
+
+            payload = self.build_activity_payload(
+                self._current_game,
+                settings,
+                self._current_game.icon_url,
+                resolved_small_image=resolved_small,
+            )
+            self._last_payload = payload
+            try:
+                await self._send_with_schema_fallback(payload)
+                self._last_sync_ok = True
+                self._last_error = fallback_warning
+                return True
+            except DiscordIPCError as exc:
+                self._last_sync_ok = False
+                self._last_error = str(exc)
+                # One immediate retry in case Discord restarted its IPC pipe
+                if await self.ipc.connect():
+                    try:
+                        await self._send_with_schema_fallback(payload)
+                        self._last_sync_ok = True
+                        self._last_error = fallback_warning
+                        return True
+                    except DiscordIPCError as retry_exc:
+                        self._last_error = str(retry_exc)
+                return False
+
+    def get_status(self, settings: PluginSettings) -> Dict[str, Any]:
+        return {
+            "enabled": settings.presence_enabled,
+            "needs_client_id": False,
+            "using_custom_client_id": bool(
+                settings.use_custom_client_id and settings.discord_client_id
+            ),
+            "active_client_id": self._active_client_id,
+            "client_id_source": self._client_id_source,
+            "ipc_connected": self.ipc.connected,
+            "ipc_socket": self.ipc.socket_path,
+            "discord_user": (
+                self.ipc.user_info.get("username")
+                if isinstance(self.ipc.user_info, dict)
+                else None
+            ),
+            "current_game": self._current_game.to_dict() if self._current_game else None,
+            "last_sync_ok": self._last_sync_ok,
+            "last_error": self._last_error or self.ipc.last_error,
+            "preview": self.preview(settings),
+        }

@@ -1,0 +1,233 @@
+"""OS distribution, hardware device detection, and Rich Presence identity formatting."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict
+import os
+import re
+from typing import Dict, Optional, Tuple
+
+
+KNOWN_DISTRO_LABELS: Dict[str, Tuple[str, str]] = {
+    # os-release ID -> (clean display name, icon key)
+    "bazzite": ("Bazzite", "bazzite"),
+    "steamos": ("SteamOS", "steamos"),
+    "chimeraos": ("ChimeraOS", "linux"),
+    "cachyos": ("CachyOS", "linux"),
+    "nobara": ("Nobara", "linux"),
+    "arch": ("Arch Linux", "linux"),
+    "fedora": ("Fedora", "linux"),
+    "ubuntu": ("Ubuntu", "linux"),
+    "debian": ("Debian", "linux"),
+    "pop": ("Pop!_OS", "linux"),
+    "garuda": ("Garuda Linux", "linux"),
+    "endeavouros": ("EndeavourOS", "linux"),
+    "opensuse-tumbleweed": ("openSUSE", "linux"),
+    "manjaro": ("Manjaro", "linux"),
+    "nix": ("NixOS", "linux"),
+    "nixos": ("NixOS", "linux"),
+}
+
+DEVICE_LABELS: Dict[str, Tuple[str, str]] = {
+    "steam_deck": ("Steam Deck", "steam-deck"),
+    "steam_machine": ("Steam Machine", "steam-machine"),
+    "htpc": ("HTPC", "htpc"),
+}
+
+ASSET_KEYS: Dict[str, str] = {
+    "bazzite": "distro_bazzite",
+    "steamos": "distro_steamos",
+    "linux": "distro_linux",
+    "steam-deck": "device_steam_deck",
+    "steam-machine": "device_steam_machine",
+    "htpc": "device_htpc",
+    "discord-mark": "discord_mark",
+}
+
+
+@dataclass(frozen=True)
+class SystemIdentity:
+    distro_id: str
+    distro_name: str
+    distro_icon_slug: str
+    hardware_hint: str  # steam_deck | steam_machine | htpc
+    product_name: str
+    is_steamos: bool
+    is_bazzite: bool
+
+    def to_dict(self) -> Dict[str, object]:
+        return asdict(self)
+
+
+def parse_os_release(content: str) -> Dict[str, str]:
+    """Parse /etc/os-release key=value lines safely."""
+    data: Dict[str, str] = {}
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        data[key] = val
+    return data
+
+
+def _normalize_distro(os_info: Dict[str, str]) -> Tuple[str, str, str]:
+    raw_id = os_info.get("ID", "").strip().lower()
+    variant_id = os_info.get("VARIANT_ID", "").strip().lower()
+    name = os_info.get("NAME", "").strip()
+    pretty = os_info.get("PRETTY_NAME", "").strip()
+
+    # Bazzite sometimes reports ID=bazzite or ID=fedora with Bazzite in NAME/PRETTY_NAME
+    combined_lower = f"{raw_id} {variant_id} {name} {pretty}".lower()
+    if "bazzite" in combined_lower:
+        return ("bazzite", "Bazzite", "bazzite")
+    if "steamos" in combined_lower or raw_id == "holo":
+        return ("steamos", "SteamOS", "steamos")
+
+    if raw_id in KNOWN_DISTRO_LABELS:
+        clean_name, slug = KNOWN_DISTRO_LABELS[raw_id]
+        return (raw_id, clean_name, slug)
+
+    # Clean up verbose names like "Fedora Linux 41 (Kinoite)" -> "Fedora Linux"
+    candidate = name or pretty or "Linux"
+    candidate = re.sub(r"\s*\([^)]*\)", "", candidate).strip()
+    candidate = re.sub(r"\s+\d+(?:\.\d+)*.*$", "", candidate).strip()
+    if not candidate:
+        candidate = "Linux"
+    return (raw_id or "linux", candidate[:32], "linux")
+
+
+def _detect_hardware_hint(product_name: str, board_name: str, is_steamos: bool) -> str:
+    combined = f"{product_name} {board_name}".lower()
+    if any(token in combined for token in ("jupiter", "galileo", "steam deck", "steamdeck")):
+        return "steam_deck"
+    if any(token in combined for token in ("steam machine", "steammachine", "fremont")):
+        return "steam_machine"
+    if is_steamos and not product_name:
+        return "steam_deck"
+    return "htpc"
+
+
+def detect_system_identity(
+    os_release_paths: Tuple[str, ...] = ("/etc/os-release", "/run/host/etc/os-release"),
+    dmi_product_path: str = "/sys/devices/virtual/dmi/id/product_name",
+    dmi_board_path: str = "/sys/devices/virtual/dmi/id/board_name",
+) -> SystemIdentity:
+    """Detect Linux distro and Valve/HTPC hardware profile without external tools."""
+    os_info: Dict[str, str] = {}
+    for path in os_release_paths:
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    os_info = parse_os_release(fh.read())
+                if os_info:
+                    break
+            except OSError:
+                continue
+
+    distro_id, distro_name, distro_slug = _normalize_distro(os_info)
+
+    def _read_dmi(path: str) -> str:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+
+    product_name = _read_dmi(dmi_product_path)
+    board_name = _read_dmi(dmi_board_path)
+    is_steamos = distro_id == "steamos"
+    is_bazzite = distro_id == "bazzite"
+    hw_hint = _detect_hardware_hint(product_name, board_name, is_steamos)
+
+    return SystemIdentity(
+        distro_id=distro_id,
+        distro_name=distro_name,
+        distro_icon_slug=distro_slug,
+        hardware_hint=hw_hint,
+        product_name=product_name,
+        is_steamos=is_steamos,
+        is_bazzite=is_bazzite,
+    )
+
+
+def resolve_platform_badge(
+    mode: str,
+    identity: SystemIdentity,
+    icon_asset_mode: str = "asset_key",
+    icon_base_url: str = "",
+) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """
+    Return (label, small_image_value, icon_slug) for the selected presence_mode.
+    """
+    if mode == "game_only":
+        return (None, None, None)
+
+    if mode == "distro":
+        label = identity.distro_name
+        slug = identity.distro_icon_slug
+    elif mode in DEVICE_LABELS:
+        label, slug = DEVICE_LABELS[mode]
+    else:
+        label = identity.distro_name
+        slug = identity.distro_icon_slug
+
+    if icon_asset_mode == "external_url" and icon_base_url:
+        small_image = f"{icon_base_url.rstrip('/')}/{slug}.png"
+    else:
+        small_image = ASSET_KEYS.get(slug, "distro_linux")
+
+    return (label, small_image, slug)
+
+
+def sanitize_discord_text(text: str, max_len: int = 128) -> str:
+    """Enforce Discord Rich Presence 2..128 char text rules."""
+    cleaned = re.sub(r"[\r\n\t]+", " ", text).strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 1].rstrip() + "…"
+    if len(cleaned) == 1:
+        cleaned = cleaned + " "
+    return cleaned
+
+
+def format_presence_texts(
+    game_title: str,
+    mode: str,
+    identity: SystemIdentity,
+    preposition: str = "en",
+) -> Tuple[str, Optional[str]]:
+    """
+    Build (details, state) designed for status_display_type=2 (DETAILS).
+
+    With Discord type=0 (Playing) and status_display_type=2:
+      - mode="distro" (Bazzite): details="Fields of Mistria en Bazzite"
+        -> Friends see: "Jugando Fields of Mistria en Bazzite"
+      - mode="steam_deck": details="Fields of Mistria en Steam Deck"
+      - mode="steam_machine": details="Fields of Mistria en Steam Machine"
+      - mode="htpc": details="Fields of Mistria en HTPC"
+      - mode="game_only": details="Fields of Mistria"
+        -> Friends see: "Jugando Fields of Mistria"
+    """
+    clean_title = sanitize_discord_text(game_title or "Steam Game", max_len=96)
+    prep = "on" if preposition == "on" else "en"
+
+    if mode == "game_only":
+        return (clean_title, None)
+
+    if mode == "distro":
+        platform_label = identity.distro_name
+    elif mode in DEVICE_LABELS:
+        platform_label = DEVICE_LABELS[mode][0]
+    else:
+        platform_label = identity.distro_name
+
+    details = sanitize_discord_text(f"{clean_title} {prep} {platform_label}", max_len=128)
+    state = sanitize_discord_text(
+        f"Modo Juego · {platform_label}" if prep == "en" else f"Gaming Mode · {platform_label}",
+        max_len=128,
+    )
+    return (details, state)
