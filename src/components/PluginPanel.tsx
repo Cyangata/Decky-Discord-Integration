@@ -237,7 +237,7 @@ export const PluginPanel: FC = () => {
     } catch (err) {
       setUpdateInfo({
         ok: false,
-        current_version: status?.version || "1.0.0",
+        current_version: status?.version || "1.1.0",
         latest_version: null,
         tag_name: null,
         release_name: null,
@@ -286,7 +286,7 @@ export const PluginPanel: FC = () => {
     );
   }
 
-  const { settings, discord, presence, notifications, system, session, voice } = status;
+  const { settings, discord, presence, notifications, system, session } = status;
   const isDesktopMode = Boolean(session?.is_desktop);
 
   const presenceModeOptions: Array<{ data: PresenceMode; label: string }> = [
@@ -743,62 +743,8 @@ export const PluginPanel: FC = () => {
         )}
       </PanelSection>
 
-      {/* 4. Canales de Voz (TBA v1.1.0) */}
-      <PanelSection title="4. Canales de Voz (TBA v1.1.0)">
-        <PanelSectionRow>
-          <ToggleField
-            label="Habilitar módulo de voz (TBA v1.1.0)"
-            description="Reserva integración para unirte a canales de voz desde el QAM."
-            checked={settings.voice_module_enabled}
-            disabled={busy}
-            onChange={(val) => void patchSettings({ voice_module_enabled: val })}
-          />
-        </PanelSectionRow>
-
-        {settings.voice_module_enabled && (
-          <>
-            <PanelSectionRow>
-              <Field
-                label={`Próximamente en v${voice.target_version}`}
-                description={voice.status_message}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled>
-                Unirse a canal de voz (TBA v1.1.0)
-              </ButtonItem>
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
-                label="Silenciar micrófono (TBA v1.1.0)"
-                checked={false}
-                disabled
-                onChange={() => {}}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
-                label="Silenciar audio del canal (TBA v1.1.0)"
-                checked={false}
-                disabled
-                onChange={() => {}}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
-                label="Preferir supresión de ruido Krisp (v1.1.0)"
-                description="Se aplicará automáticamente al llegar soporte de voz en v1.1.0."
-                checked={settings.voice_krisp_preferred}
-                disabled={busy}
-                onChange={(val) => void patchSettings({ voice_krisp_preferred: val })}
-              />
-            </PanelSectionRow>
-          </>
-        )}
-      </PanelSection>
-
-      {/* 5. QAM y Ajustes Avanzados */}
-      <PanelSection title="5. QAM y Avanzado">
+      {/* 4. QAM y Ajustes Avanzados */}
+      <PanelSection title="4. QAM y Avanzado">
         <PanelSectionRow>
           <ToggleField
             label="Casilla dedicada en QAM"
@@ -952,8 +898,8 @@ export const PluginPanel: FC = () => {
         )}
       </PanelSection>
 
-      {/* 6. Actualizaciones (GitHub Releases con TLS verificado) */}
-      <PanelSection title="6. Actualizaciones">
+      {/* 5. Actualizaciones (GitHub Releases con TLS verificado) */}
+      <PanelSection title="5. Actualizaciones">
         <PanelSectionRow>
           <Field
             label={`Versión instalada: v${status.version}`}

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.0.0-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.1.0-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -61,7 +61,7 @@ flowchart LR
 
 ---
 
-## Features (v1.0.0)
+## Features (v1.1.0)
 
 ### 1. Headless Background Discord
 - Automatically detects Flatpak Discord installed via **Discover** (SteamOS) or **Bazaar** (Bazzite).
@@ -118,7 +118,7 @@ Includes original monochrome platform icons bundled in `assets/icons/`:
 4. **Restart Steam** after installing, reinstalling, or updating so Steam reloads the Quick Access Menu cleanly without cached tab icons.
 
 ### Built-in GitHub Updater
-Once installed, you can check for and install future stable releases directly from **Section 6 (Actualizaciones)** inside the Discord QAM panel. Updates are fetched exclusively from `Cyangata/Decky-Discord-Integration` over verified TLS 1.2+ using system CA certificates across Bazzite, SteamOS, Fedora, Arch, and Debian/Ubuntu.
+Once installed, you can check for and install future stable releases directly from **Section 5 (Actualizaciones)** inside the Discord QAM panel. Updates are fetched exclusively from `Cyangata/Decky-Discord-Integration` over verified TLS 1.2+ using system CA certificates across Bazzite, SteamOS, Fedora, Arch, and Debian/Ubuntu.
 
 ---
 
@@ -137,10 +137,13 @@ Because the plugin relies only on external OS interfaces (**Gamescope headless**
 
 ---
 
-## Roadmap (v1.1.0)
+## Changelog
 
-- Voice channel controls from the QAM (join/leave server voice channels, mute microphone, deafen audio, Krisp toggle — subject to official API availability).
-- Private and group call handling investigation.
+### v1.1.0
+- Added a built-in GitHub Releases self-updater with verified TLS 1.2+ across distros (Bazzite/Fedora, SteamOS/Arch, Debian/Ubuntu), strict ZIP/AST/manifest validation, and SemVer fallback parsing from release titles.
+- Upgraded Gaming Mode audio suppression to a 4-layer Flatpak sandbox lockdown (`--nosocket=pulseaudio`, `--nofilesystem=xdg-run/pipewire-0`, ALSA/SDL nulling, and `--mute-audio`) so Discord never plays ringtones or sounds in Gaming Mode while keeping Desktop Mode audio untouched.
+- Removed the placeholder Voice Channels TBA UI section since Discord does not provide an open, ToS-compliant local API for voice/call joining.
+- Unified verified TLS context handling across Discord's detectable games catalog and artwork lookups.
 
 ---
 

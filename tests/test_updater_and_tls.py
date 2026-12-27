@@ -21,6 +21,7 @@ from ddi.updater import (
     ALLOWED_API_HOSTS,
     ALLOWED_DOWNLOAD_HOSTS,
     PLUGIN_NAME,
+    extract_semver,
     install_staged_update,
     is_newer_version,
     parse_semver,
@@ -78,6 +79,9 @@ class TestTLSAndUpdater(unittest.TestCase):
         self.assertEqual(parse_semver("v1.2.3"), (1, 2, 3))
         self.assertEqual(parse_semver("1.0.0"), (1, 0, 0))
         self.assertIsNone(parse_semver("latest"))
+        self.assertEqual(extract_semver("Decky Discord Integration v1.0.0"), (1, 0, 0))
+        self.assertEqual(extract_semver("Decky-Discord-Integration-1.1.0.zip"), (1, 1, 0))
+        self.assertIsNone(extract_semver("Linux"))
         self.assertTrue(is_newer_version("v1.0.1", "1.0.0"))
         self.assertTrue(is_newer_version("1.1.0", "1.0.9"))
         self.assertFalse(is_newer_version("1.0.0", "1.0.0"))

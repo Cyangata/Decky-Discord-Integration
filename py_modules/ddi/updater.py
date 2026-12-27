@@ -68,6 +68,7 @@ MAX_UPDATE_UNCOMPRESSED_BYTES = 35 * 1024 * 1024  # 35 MB uncompressed
 MAX_UPDATE_ZIP_ENTRIES = 250
 
 _RE_SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
+_RE_SEMVER_EMBEDDED = re.compile(r"(?<![0-9A-Za-z])v?(\d+)\.(\d+)\.(\d+)(?![0-9A-Za-z])")
 _RE_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -81,6 +82,22 @@ def parse_semver(version: Any) -> Optional[Tuple[int, int, int]]:
     if not isinstance(version, str):
         return None
     m = _RE_SEMVER.match(version.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def extract_semver(text: Any) -> Optional[Tuple[int, int, int]]:
+    """
+    Extract a semantic version tuple from either a pure SemVer tag ('v1.1.0')
+    or a release title/filename ('Decky Discord Integration v1.1.0').
+    """
+    exact = parse_semver(text)
+    if exact is not None:
+        return exact
+    if not isinstance(text, str):
+        return None
+    m = _RE_SEMVER_EMBEDDED.search(text.strip())
     if not m:
         return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
@@ -414,11 +431,7 @@ class PluginUpdater:
             raise ValueError("El último release en GitHub no es estable")
 
         tag = sanitize_update_text(str(data.get("tag_name", "")), 64)
-        parsed_ver = parse_semver(tag)
-        if parsed_ver is None:
-            raise ValueError(f"Etiqueta de versión inválida: {tag!r}")
-
-        normalized_ver = f"{parsed_ver[0]}.{parsed_ver[1]}.{parsed_ver[2]}"
+        release_name = sanitize_update_text(str(data.get("name") or tag), 128)
         assets = data.get("assets") or []
         download_url = ""
         asset_name = ""
@@ -435,15 +448,27 @@ class PluginUpdater:
                 asset_size = int(asset.get("size") or 0)
                 break
 
+        parsed_ver = (
+            parse_semver(tag)
+            or extract_semver(release_name)
+            or extract_semver(asset_name)
+        )
+        if parsed_ver is None:
+            raise ValueError(
+                f"No se encontró versión SemVer (ej. v1.1.0) en el tag {tag!r} ni en el título {release_name!r}"
+            )
+
         if not download_url:
             raise ValueError("No se encontró un archivo .zip válido en el último release de GitHub")
+
+        normalized_ver = f"{parsed_ver[0]}.{parsed_ver[1]}.{parsed_ver[2]}"
 
         return {
             "ok": True,
             "current_version": self._current_version,
             "latest_version": normalized_ver,
             "tag_name": tag,
-            "release_name": sanitize_update_text(str(data.get("name") or tag), 128),
+            "release_name": release_name,
             "release_url": f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tag/{tag}",
             "download_url": download_url,
             "asset_name": asset_name,

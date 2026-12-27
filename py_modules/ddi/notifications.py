@@ -47,6 +47,8 @@ import struct
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from . import __version__
+
 
 DBUS_LITTLE_ENDIAN = ord("l")
 DBUS_BIG_ENDIAN = ord("B")
@@ -1197,7 +1199,7 @@ class NotificationBridge:
                     rep = DBusWriter()
                     rep.write_string("Decky Discord Integration")
                     rep.write_string("Decky")
-                    rep.write_string("1.0.0")
+                    rep.write_string(__version__)
                     rep.write_string("1.2")
                     await self._send_method_return(
                         writer, serial, sender, "ssss", bytes(rep.buf)
