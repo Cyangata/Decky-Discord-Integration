@@ -16,6 +16,7 @@ INCLUDE_FILES = [
     "package.json",
     "main.py",
     "README.md",
+    "SECURITY.md",
     "LICENSE",
 ]
 

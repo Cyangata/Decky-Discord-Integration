@@ -21,12 +21,14 @@ export const DiscordMarkIcon: FC<IconProps> = ({ size = 20, ...props }) => (
 
 export const SteamDeckIcon: FC<IconProps> = ({ size = 22, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
-    <rect x="64" y="156" width="384" height="200" rx="52" stroke="currentColor" strokeWidth="26" />
-    <rect x="164" y="186" width="184" height="140" rx="16" stroke="currentColor" strokeWidth="18" />
-    <circle cx="116" cy="220" r="18" fill="currentColor" />
-    <circle cx="396" cy="220" r="18" fill="currentColor" />
-    <circle cx="256" cy="256" r="28" fill="currentColor" />
-    <path d="M256 208 A48 48 0 0 1 256 304" stroke="currentColor" strokeWidth="16" strokeLinecap="round" />
+    {/* Minimalist monochrome Steam Deck emblem (optically centered with rounded arc ends) */}
+    <circle cx="210" cy="256" r="82" fill="currentColor" />
+    <path
+      d="M 210 113 A 143 143 0 0 1 210 399"
+      stroke="currentColor"
+      strokeWidth="62"
+      strokeLinecap="round"
+    />
   </svg>
 );
 

@@ -1,10 +1,8 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import {
   ButtonItem,
-  DialogButton,
   DropdownItem,
   Field,
-  Focusable,
   PanelSection,
   PanelSectionRow,
   SliderField,
@@ -12,6 +10,7 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
+import { FaChevronDown, FaChevronUp, FaExclamationTriangle } from "react-icons/fa";
 import type {
   FlatpakAppId,
   HeadlessBackend,
@@ -36,7 +35,27 @@ import {
   apiStopDiscord,
   apiUpdateSettings,
 } from "../utils/api";
+import {
+  openGalaxiaGataSteamProfile,
+  showEasterEggToast,
+} from "../utils/notifications";
 import { PlatformIconBySlug } from "./MonochromeIcons";
+
+type LocalQuickMode = "active" | "dnd_local" | "hide_game" | "offline_local";
+
+const MODE_ORDER: LocalQuickMode[] = [
+  "active",
+  "dnd_local",
+  "hide_game",
+  "offline_local",
+];
+
+const MODE_META: Record<LocalQuickMode, { color: string; label: string }> = {
+  active: { color: "#23A55A", label: "Activo" },
+  dnd_local: { color: "#F23F43", label: "No molestar" },
+  hide_game: { color: "#F0B232", label: "Ocultar juego" },
+  offline_local: { color: "#80848E", label: "Desconectado" },
+};
 
 export const PluginPanel: FC = () => {
   const [status, setStatus] = useState<PluginStatus | null>(null);
@@ -52,6 +71,7 @@ export const PluginPanel: FC = () => {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateInstallState, setUpdateInstallState] = useState<UpdateInstallResult | null>(null);
   const draftsInitializedRef = useRef<boolean>(false);
+  const noUpdatePressCountRef = useRef<number>(0);
 
   const syncDraftsFromSettings = (s: PluginSettings) => {
     setClientIdDraft(s.discord_client_id);
@@ -104,8 +124,6 @@ export const PluginPanel: FC = () => {
     }
   };
 
-  type LocalQuickMode = "active" | "dnd_local" | "hide_game" | "offline_local";
-
   const getCurrentLocalMode = (): LocalQuickMode => {
     if (!status) return "active";
     if (!status.discord.running) return "offline_local";
@@ -127,29 +145,27 @@ export const PluginPanel: FC = () => {
         });
         if (!status.session.is_desktop && !status.discord.running) {
           const res = await apiStartDiscord();
-          setFeedback(
-            res.ok
-              ? "Modo Activo: Discord iniciado en segundo plano."
-              : res.error || "No se pudo iniciar Discord."
-          );
-        } else {
-          setFeedback("Modo Activo: Rich Presence y notificaciones activadas.");
+          if (!res.ok && res.error) {
+            setFeedback(res.error);
+          }
         }
       } else if (mode === "dnd_local") {
         await apiUpdateSettings({
           notifications_enabled: false,
           presence_enabled: true,
         });
-        if (!status.session.is_desktop && !status.discord.running && status.settings.background_enabled) {
+        if (
+          !status.session.is_desktop &&
+          !status.discord.running &&
+          status.settings.background_enabled
+        ) {
           await apiStartDiscord();
         }
-        setFeedback("No molestar (local): notificaciones pausadas en Modo Juego.");
       } else if (mode === "hide_game") {
         await apiUpdateSettings({
           presence_enabled: false,
           notifications_enabled: true,
         });
-        setFeedback("Ocultar juego (local): Rich Presence pausado, notificaciones activas.");
       } else if (mode === "offline_local") {
         if (status.session.is_desktop) {
           setFeedback(
@@ -157,18 +173,14 @@ export const PluginPanel: FC = () => {
           );
         } else if (status.discord.running) {
           const res = await apiStopDiscord();
-          setFeedback(
-            res.ok
-              ? "Desconectado: Discord detenido y memoria liberada."
-              : res.error || "No se pudo detener Discord."
-          );
-        } else {
-          setFeedback("Discord ya está detenido.");
+          if (!res.ok && res.error) {
+            setFeedback(res.error);
+          }
         }
       }
       await refreshStatus();
     } catch (err) {
-      setFeedback(`Error al cambiar modo local: ${String(err)}`);
+      setFeedback(`Error al cambiar estado: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -180,19 +192,23 @@ export const PluginPanel: FC = () => {
     setFeedback("");
     try {
       if (status.discord.running) {
-        await apiStopDiscord();
-        setFeedback("Discord cerrado en segundo plano.");
+        const res = await apiStopDiscord();
+        setFeedback(
+          res.ok
+            ? "Discord cerrado en segundo plano (recursos liberados)."
+            : res.error || "No se pudo cerrar Discord."
+        );
       } else {
         const res = await apiStartDiscord();
-        if (!res.ok) {
-          setFeedback(res.error || "No se pudo abrir Discord.");
-        } else {
-          setFeedback(res.message || "Discord iniciado de forma invisible en segundo plano.");
-        }
+        setFeedback(
+          res.ok
+            ? res.message || "Discord iniciado en segundo plano (invisible)."
+            : res.error || "No se pudo iniciar Discord."
+        );
       }
       await refreshStatus();
     } catch (err) {
-      setFeedback(`Error: ${String(err)}`);
+      setFeedback(`Error al controlar Discord: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -206,11 +222,11 @@ export const PluginPanel: FC = () => {
       await refreshStatus();
       setFeedback(
         res.ok
-          ? "Conexión IPC con Discord sincronizada."
-          : "No se pudo conectar por IPC. Revisa el aviso en Estado en Vivo."
+          ? "Conexión con Discord IPC sincronizada."
+          : "Esperando a que Discord abra el socket IPC..."
       );
     } catch (err) {
-      setFeedback(`Error al reconectar: ${String(err)}`);
+      setFeedback(`Error al reconectar IPC: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -234,10 +250,21 @@ export const PluginPanel: FC = () => {
     try {
       const res = await apiCheckForUpdates();
       setUpdateInfo(res);
+      if (res.ok && !res.update_available) {
+        noUpdatePressCountRef.current += 1;
+        if (noUpdatePressCountRef.current >= 3) {
+          noUpdatePressCountRef.current = 0;
+          showEasterEggToast();
+          window.setTimeout(() => openGalaxiaGataSteamProfile(), 180);
+        }
+      } else {
+        noUpdatePressCountRef.current = 0;
+      }
     } catch (err) {
+      noUpdatePressCountRef.current = 0;
       setUpdateInfo({
         ok: false,
-        current_version: status?.version || "1.1.0",
+        current_version: status?.version || "1.2.0",
         latest_version: null,
         tag_name: null,
         release_name: null,
@@ -278,9 +305,9 @@ export const PluginPanel: FC = () => {
 
   if (!status) {
     return (
-      <PanelSection title="Decky Discord Integration">
+      <PanelSection title="ESTADO EN VIVO">
         <PanelSectionRow>
-          <Field label="Cargando estado..." />
+          <Field label="Conectando..." description="Cargando Decky Discord Integration" />
         </PanelSectionRow>
       </PanelSection>
     );
@@ -288,6 +315,9 @@ export const PluginPanel: FC = () => {
 
   const { settings, discord, presence, notifications, system, session } = status;
   const isDesktopMode = Boolean(session?.is_desktop);
+  const currentMode = getCurrentLocalMode();
+  const currentModeIdx = MODE_ORDER.indexOf(currentMode);
+  const currentModeColor = MODE_META[currentMode].color;
 
   const presenceModeOptions: Array<{ data: PresenceMode; label: string }> = [
     { data: "distro", label: `Distro automática (${system.distro_name})` },
@@ -313,460 +343,522 @@ export const PluginPanel: FC = () => {
     { data: "auto", label: "Automático (Recomendado)" },
     { data: "gamescope", label: "Gamescope Headless (SteamOS / Bazzite)" },
     { data: "xvfb", label: "Xvfb Virtual Display" },
-    { data: "xwayland", label: "Xwayland Aislado" },
+    { data: "xwayland", label: "Xwayland Virtual Display" },
   ];
 
   const phoenixOptions: Array<{ data: PhoenixMode; label: string }> = [
-    { data: "auto", label: "Auto (Electron / Phoenix)" },
+    { data: "auto", label: "Automático (Electron + Phoenix)" },
     { data: "electron", label: "Discord Clásico (Electron)" },
-    { data: "phoenix", label: "Discord Phoenix (Rust / GPUI)" },
+    { data: "phoenix", label: "Discord Phoenix (Wayland / GPUI)" },
   ];
 
-  const iconAssetModeOptions: Array<{ data: IconAssetMode; label: string }> = [
-    { data: "asset_key", label: "Developer Portal Asset Keys" },
-    { data: "external_url", label: "URL HTTPS externa (PNG)" },
+  const iconModeOptions: Array<{ data: IconAssetMode; label: string }> = [
+    { data: "asset_key", label: "Discord Art Assets (automático)" },
+    { data: "external_url", label: "URL HTTPS personalizada" },
   ];
 
   const runtimeLabel =
     discord.runtime_flavor === "phoenix"
-      ? "Phoenix (Rust/GPUI)"
+      ? "Discord Phoenix"
       : discord.runtime_flavor === "electron"
-        ? "Clásico (Electron)"
-        : "No detectado";
+        ? "Electron"
+        : "Desconocido";
 
   return (
-    <div>
-      {/* Estado General y Vista Previa */}
-      <PanelSection title="Estado en Vivo">
+    <div style={{ paddingBottom: "18px" }}>
+      {/* 1. ESTADO EN VIVO — Tarjeta integrada con estética Discord */}
+      <PanelSection title="ESTADO EN VIVO">
         <PanelSectionRow>
           <div
             style={{
-              background: "rgba(255, 255, 255, 0.06)",
-              borderRadius: "8px",
-              padding: "10px 12px",
+              width: "100%",
+              boxSizing: "border-box",
+              borderRadius: "10px",
+              background: "rgba(30, 33, 40, 0.78)",
+              border: discord.running
+                ? "1px solid rgba(88, 101, 242, 0.35)"
+                : "1px solid rgba(255, 255, 255, 0.08)",
+              overflow: "hidden",
               display: "flex",
               flexDirection: "column",
-              gap: "6px",
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontWeight: 600, fontSize: "13px" }}>
-                Discord: {discord.running ? "Activo (Invisible)" : "Detenido"}
-              </span>
-              <span style={{ fontSize: "11px", opacity: 0.78 }}>
+            {/* Barra superior: estado de Discord + consumo RAM */}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "10px 12px",
+                borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
+                background: "rgba(0, 0, 0, 0.16)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                <span
+                  style={{
+                    width: "9px",
+                    height: "9px",
+                    borderRadius: "50%",
+                    background: discord.running ? currentModeColor : "#80848E",
+                    boxShadow: discord.running ? `0 0 6px ${currentModeColor}` : "none",
+                    flexShrink: 0,
+                  }}
+                />
+                <span
+                  style={{
+                    fontWeight: 600,
+                    fontSize: "12.5px",
+                    color: "#F2F3F5",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Discord:{" "}
+                  {discord.running
+                    ? presence.discord_user
+                      ? `@${presence.discord_user}`
+                      : "Activo"
+                    : "Detenido"}
+                </span>
+              </div>
+              <span
+                style={{
+                  fontSize: "11px",
+                  color: "#B5BAC1",
+                  fontVariantNumeric: "tabular-nums",
+                  flexShrink: 0,
+                }}
+              >
                 {discord.running ? `${discord.ram_mb.toFixed(0)} MB RAM` : "0 MB RAM"}
               </span>
             </div>
 
-            <div style={{ fontSize: "11px", opacity: 0.8 }}>
-              Sistema: <strong>{system.distro_name}</strong> · Sesión:{" "}
-              <strong>
-                {isDesktopMode ? `Escritorio (${session.desktop_env})` : "Modo Juego"}
-              </strong>
-            </div>
-
-            <div style={{ fontSize: "11px", opacity: 0.8 }}>
-              IPC:{" "}
-              <strong>
-                {presence.ipc_connected
-                  ? `Conectado${presence.discord_user ? ` (@${presence.discord_user})` : ""}`
-                  : presence.needs_client_id
-                    ? "Falta Client ID"
-                    : "Esperando"}
-              </strong>
-              {discord.running ? ` · Motor: ${runtimeLabel}` : ""}
-            </div>
-
-            <div style={{ fontSize: "11px", opacity: 0.78 }}>
-              Sockets IPC: <strong>{discord.ipc_sockets_found.length}</strong> · Juego:{" "}
-              <strong>
-                {presence.current_game ? presence.current_game.title : "Ninguno"}
-              </strong>
-              {" · "}Modo:{" "}
-              <strong>
-                {presence.using_custom_client_id ? "Client ID manual" : "Automático"}
-              </strong>
-            </div>
-
-            {presence.enabled && (
-              <div
-                style={{
-                  marginTop: "4px",
-                  padding: "8px",
-                  borderRadius: "6px",
-                  background: "rgba(0, 0, 0, 0.28)",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                }}
-              >
-                <div style={{ color: "#FFFFFF", flexShrink: 0 }}>
-                  <PlatformIconBySlug slug={presence.preview.platform_icon_slug} size={26} />
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: "12px", fontWeight: 600 }}>
-                    {presence.preview.headline}
-                  </div>
-                  <div style={{ fontSize: "10px", opacity: 0.7 }}>
-                    {presence.preview.is_sample
-                      ? "Vista previa (inicia un juego para reportarlo)"
-                      : presence.ipc_connected
-                        ? "Reportando juego actual en Discord"
-                        : "Juego detectado (pendiente de conectar IPC)"}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {presence.needs_client_id && (
-              <div
-                style={{
-                  fontSize: "11px",
-                  color: "#ffb74d",
-                  background: "rgba(255, 183, 77, 0.12)",
-                  padding: "6px 8px",
-                  borderRadius: "6px",
-                  marginTop: "2px",
-                }}
-              >
-                Configura tu <strong>Discord Application Client ID</strong> en{" "}
-                <em>Ajustes avanzados</em> (créalo gratis en discord.com/developers/applications)
-                para que Discord acepte tu estado de juego.
-              </div>
-            )}
-
-            {(feedback || presence.last_error || discord.last_error) && (
-              <div style={{ fontSize: "11px", color: "#f5c542", marginTop: "2px" }}>
-                {feedback || presence.last_error || discord.last_error}
-              </div>
-            )}
-          </div>
-        </PanelSectionRow>
-      </PanelSection>
-
-      {/* Control rápido local en Modo Juego */}
-      <PanelSection title="Estado rápido (Local)">
-        <PanelSectionRow>
-          <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "6px" }}>
-            {(
-              [
-                [
-                  { id: "active" as LocalQuickMode, label: "Activo", color: "#23A55A" },
-                  { id: "dnd_local" as LocalQuickMode, label: "No molestar", color: "#F23F43" },
-                ],
-                [
-                  { id: "hide_game" as LocalQuickMode, label: "Ocultar juego", color: "#F0B232" },
-                  { id: "offline_local" as LocalQuickMode, label: "Desconectar", color: "#80848E" },
-                ],
-              ] as const
-            ).map((row, rowIdx) => {
-              const activeMode = getCurrentLocalMode();
-              return (
-                <Focusable
-                  key={rowIdx}
-                  flow-children="row"
-                  style={{ display: "flex", gap: "6px", width: "100%" }}
+            {/* Cuerpo de la tarjeta: Vista previa de Rich Presence + aviso contextual */}
+            <div
+              style={{
+                padding: "10px 12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+              }}
+            >
+              {presence.enabled && (
+                <div
+                  style={{
+                    padding: "10px",
+                    borderRadius: "8px",
+                    background: "rgba(17, 19, 24, 0.78)",
+                    border: "1px solid rgba(255, 255, 255, 0.06)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "11px",
+                  }}
                 >
-                  {row.map((btn) => {
-                    const isSelected = activeMode === btn.id;
-                    return (
-                      <DialogButton
-                        key={btn.id}
-                        disabled={busy}
-                        onClick={() => void applyLocalQuickMode(btn.id)}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          padding: "8px 6px",
-                          fontSize: "11px",
-                          fontWeight: isSelected ? 700 : 500,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: "6px",
-                          borderRadius: "6px",
-                          border: isSelected
-                            ? `1px solid ${btn.color}`
-                            : "1px solid rgba(255,255,255,0.1)",
-                          background: isSelected
-                            ? "rgba(255,255,255,0.14)"
-                            : "rgba(255,255,255,0.06)",
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: "8px",
-                            height: "8px",
-                            borderRadius: "50%",
-                            background: btn.color,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {btn.label}
-                        </span>
-                      </DialogButton>
-                    );
-                  })}
-                </Focusable>
-              );
-            })}
-            <div style={{ fontSize: "10px", opacity: 0.65, lineHeight: 1.3 }}>
-              Control local en Modo Juego (no modifica el estado global de tu cuenta en Discord).
+                  <div
+                    style={{
+                      width: "38px",
+                      height: "38px",
+                      borderRadius: "8px",
+                      background: presence.current_game
+                        ? "rgba(88, 101, 242, 0.22)"
+                        : "rgba(255, 255, 255, 0.06)",
+                      color: "#FFFFFF",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <PlatformIconBySlug slug={presence.preview.platform_icon_slug} size={24} />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        color: "#FFFFFF",
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      {presence.preview.headline}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: "10.5px",
+                        color: "#949BA4",
+                        marginTop: "2px",
+                        lineHeight: 1.3,
+                      }}
+                    >
+                      {presence.preview.is_sample
+                        ? "Vista previa (inicia un juego para reportarlo)"
+                        : presence.ipc_connected
+                          ? "Reportando juego actual en Discord"
+                          : "Juego detectado (esperando conexión IPC)"}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Aviso contextual compacto */}
+              {isDesktopMode ? (
+                <div
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "7px",
+                    background: "rgba(88, 101, 242, 0.14)",
+                    border: "1px solid rgba(88, 101, 242, 0.28)",
+                    fontSize: "11px",
+                    color: "#C9D1FF",
+                    lineHeight: 1.35,
+                  }}
+                >
+                  Modo Escritorio ({session.desktop_env}): gestiona Discord desde tu escritorio.
+                  Rich Presence sigue activo.
+                </div>
+              ) : !presence.current_game ? (
+                <div
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "7px",
+                    background: "rgba(240, 178, 50, 0.11)",
+                    border: "1px solid rgba(240, 178, 50, 0.22)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "11px",
+                    color: "#F0C869",
+                    lineHeight: 1.35,
+                  }}
+                >
+                  <FaExclamationTriangle size={13} style={{ flexShrink: 0 }} />
+                  <span>No se ha detectado ningún juego en ejecución en este momento.</span>
+                </div>
+              ) : null}
+
+              {(feedback || presence.last_error || discord.last_error) && (
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "#F5C542",
+                    padding: "2px 2px 0",
+                    lineHeight: 1.3,
+                  }}
+                >
+                  {feedback || presence.last_error || discord.last_error}
+                </div>
+              )}
             </div>
           </div>
         </PanelSectionRow>
       </PanelSection>
 
-      {/* 1. Discord en Segundo Plano (Flatpak Invisible) */}
-      <PanelSection title="1. Discord en Segundo Plano">
+      {/* 2. ESTADO — Slider táctil de 4 posiciones locales */}
+      <PanelSection>
         <PanelSectionRow>
-          <ToggleField
-            label="Habilitar módulo en segundo plano"
-            description="Permite abrir/cerrar Discord Flatpak invisible en Modo Juego."
-            checked={settings.background_enabled}
-            disabled={busy}
-            onChange={(val) => void patchSettings({ background_enabled: val })}
-          />
-        </PanelSectionRow>
-
-        {settings.background_enabled && (
-          <>
-            {isDesktopMode && (
-              <PanelSectionRow>
-                <Field
-                  label="Pausado en Modo Escritorio"
-                  description={`En ${session.desktop_env}, gestionas Discord directamente desde el escritorio. Rich Presence sigue activo.`}
-                />
-              </PanelSectionRow>
-            )}
-
-            <PanelSectionRow>
-              <ButtonItem
-                layout="below"
-                disabled={busy || isDesktopMode || (!discord.flatpak_installed && !discord.running)}
-                onClick={() => void handleToggleDiscord()}
+          <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "4px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span
+                style={{
+                  width: "10px",
+                  height: "10px",
+                  borderRadius: "50%",
+                  background: currentModeColor,
+                  boxShadow: `0 0 6px ${currentModeColor}`,
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  color: "#E3E5E8",
+                }}
               >
-                {isDesktopMode
-                  ? "Gestión desactivada en Modo Escritorio"
-                  : discord.running
-                    ? "Cerrar Discord (liberar recursos)"
-                    : "Abrir Discord en segundo plano"}
-              </ButtonItem>
-            </PanelSectionRow>
-
-            {!discord.flatpak_installed && (
-              <PanelSectionRow>
-                <Field
-                  label="Flatpak no detectado"
-                  description="Instala Discord desde Discover (SteamOS) o Bazaar (Bazzite) e inicia sesión una vez en Modo Escritorio."
-                />
-              </PanelSectionRow>
-            )}
-
-            <PanelSectionRow>
-              <ToggleField
-                label="Iniciar automáticamente"
-                description="Abre Discord invisible al iniciar Modo Juego."
-                checked={settings.auto_start_discord}
-                disabled={busy}
-                onChange={(val) => void patchSettings({ auto_start_discord: val })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <DropdownItem
-                label="Flatpak de Discord"
-                rgOptions={flatpakOptions}
-                selectedOption={settings.flatpak_app_id}
-                onChange={(opt) => void patchSettings({ flatpak_app_id: opt.data })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <DropdownItem
-                label="Compositor invisible"
-                rgOptions={backendOptions}
-                selectedOption={settings.headless_backend}
-                onChange={(opt) => void patchSettings({ headless_backend: opt.data })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <DropdownItem
-                label="Compatibilidad Phoenix"
-                rgOptions={phoenixOptions}
-                selectedOption={settings.phoenix_compatibility_mode}
-                onChange={(opt) =>
-                  void patchSettings({ phoenix_compatibility_mode: opt.data })
-                }
-              />
-            </PanelSectionRow>
-          </>
-        )}
-      </PanelSection>
-
-      {/* 2. Discord Rich Presence */}
-      <PanelSection title="2. Discord Rich Presence">
-        <PanelSectionRow>
-          <ToggleField
-            label="Activar Discord Presence"
-            description="Reporta el juego actual y el dispositivo/distro a tus amigos."
-            checked={settings.presence_enabled}
-            disabled={busy}
-            onChange={(val) => void patchSettings({ presence_enabled: val })}
-          />
+                ESTADO
+              </span>
+            </div>
+            <div style={{ fontSize: "11px", color: "#949BA4", lineHeight: 1.35 }}>
+              Este ajuste ocultará el juego actual, pausará avisos o desactivará Discord en esta
+              máquina, pero no modifica los ajustes de estado de tu cuenta.
+            </div>
+          </div>
         </PanelSectionRow>
 
-        {settings.presence_enabled && (
-          <>
-            <PanelSectionRow>
-              <DropdownItem
-                label="Mostrar dispositivo / distro"
-                rgOptions={presenceModeOptions}
-                selectedOption={settings.presence_mode}
-                onChange={(opt) => void patchSettings({ presence_mode: opt.data })}
-              />
-            </PanelSectionRow>
-
-            {settings.presence_mode !== "game_only" && (
-              <PanelSectionRow>
-                <DropdownItem
-                  label="Idioma del texto"
-                  rgOptions={prepositionOptions}
-                  selectedOption={settings.presence_preposition}
-                  onChange={(opt) => void patchSettings({ presence_preposition: opt.data })}
-                />
-              </PanelSectionRow>
-            )}
-
-            <PanelSectionRow>
-              <ToggleField
-                label="Ícono del juego"
-                description="Envía la carátula/ícono oficial del juego actual."
-                checked={settings.show_game_icon}
-                disabled={busy}
-                onChange={(val) => void patchSettings({ show_game_icon: val })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <ToggleField
-                label="Ícono monocromático de equipo/distro"
-                description="Muestra el ícono de Bazzite, SteamOS, Steam Deck, Steam Machine o HTPC."
-                checked={settings.show_platform_icon}
-                disabled={busy}
-                onChange={(val) => void patchSettings({ show_platform_icon: val })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <ToggleField
-                label="Tiempo jugado"
-                description="Muestra el contador de sesión en Discord."
-                checked={settings.show_elapsed_time}
-                disabled={busy}
-                onChange={(val) => void patchSettings({ show_elapsed_time: val })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={busy} onClick={() => void handleReconnect()}>
-                Reconectar / Sincronizar Presence ahora
-              </ButtonItem>
-            </PanelSectionRow>
-          </>
-        )}
-      </PanelSection>
-
-      {/* 3. Notificaciones en Modo Juego */}
-      <PanelSection title="3. Notificaciones en Modo Juego">
         <PanelSectionRow>
-          <ToggleField
-            label="Notificaciones silenciosas en Steam"
-            description="Muestra avisos de Discord sin sonido y sin abrir la interfaz de Discord."
-            checked={settings.notifications_enabled}
+          <SliderField
+            value={currentModeIdx >= 0 ? currentModeIdx : 0}
+            min={0}
+            max={3}
+            step={1}
+            notchCount={4}
+            notchTicksVisible={true}
+            notchLabels={[
+              { notchIndex: 0, label: "ACTIVO", value: 0 },
+              { notchIndex: 1, label: "NO MOLESTAR", value: 1 },
+              { notchIndex: 2, label: "OCULTAR JUEGO", value: 2 },
+              { notchIndex: 3, label: "DESCONECTAR", value: 3 },
+            ]}
             disabled={busy}
-            onChange={(val) => void patchSettings({ notifications_enabled: val })}
-          />
-        </PanelSectionRow>
-
-        {settings.notifications_enabled && (
-          <>
-            <PanelSectionRow>
-              <Field
-                label="Puente D-Bus"
-                description={`Modo: ${notifications.mode} · Enviadas: ${notifications.forwarded_count}`}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <ToggleField
-                label="Bloquear audio de Discord (Modo Juego)"
-                description="Bloquea el audio de Discord en el sandbox de Modo Juego (Escritorio mantiene audio normal)."
-                checked={settings.suppress_discord_sounds}
-                disabled={busy}
-                onChange={(val) => void patchSettings({ suppress_discord_sounds: val })}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <SliderField
-                label="Duración del aviso (segundos)"
-                value={Math.round(settings.notification_duration_ms / 1000)}
-                min={2}
-                max={15}
-                step={1}
-                showValue
-                onChange={(secs) =>
-                  void patchSettings({ notification_duration_ms: secs * 1000 })
-                }
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <ButtonItem
-                layout="below"
-                disabled={busy}
-                onClick={() => void handleTestNotification()}
-              >
-                Probar notificación silenciosa
-              </ButtonItem>
-            </PanelSectionRow>
-          </>
-        )}
-      </PanelSection>
-
-      {/* 4. QAM y Ajustes Avanzados */}
-      <PanelSection title="4. QAM y Avanzado">
-        <PanelSectionRow>
-          <ToggleField
-            label="Casilla dedicada en QAM"
-            description="Muestra categoría propia de Discord en el QAM cuando esté disponible."
-            checked={settings.dedicated_qam_tab}
-            disabled={busy}
-            onChange={(val) => void patchSettings({ dedicated_qam_tab: val })}
+            onChange={(val) => {
+              const idx = Math.max(0, Math.min(3, Math.round(val)));
+              const nextMode = MODE_ORDER[idx];
+              if (nextMode && nextMode !== currentMode) {
+                void applyLocalQuickMode(nextMode);
+              }
+            }}
           />
         </PanelSectionRow>
 
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => setShowAdvanced((v) => !v)}>
-            {showAdvanced ? "Ocultar ajustes avanzados" : "Ajustes avanzados (Client ID / Phoenix)"}
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "8px",
+              }}
+            >
+              {showAdvanced ? <FaChevronUp size={11} /> : <FaChevronDown size={11} />}
+              <span>
+                {showAdvanced ? "Ocultar opciones avanzadas" : "Mostrar opciones avanzadas"}
+              </span>
+            </span>
           </ButtonItem>
         </PanelSectionRow>
+      </PanelSection>
 
-        {showAdvanced && (
-          <>
+      {/* Opciones avanzadas plegables (todas las funciones intactas) */}
+      {showAdvanced && (
+        <>
+          <PanelSection title="DISCORD EN SEGUNDO PLANO">
+            <PanelSectionRow>
+              <Field
+                label="Diagnóstico"
+                description={`Sistema: ${system.distro_name} · IPC: ${presence.ipc_connected ? "Conectado" : "Esperando"} · Motor: ${runtimeLabel}`}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ToggleField
+                label="Habilitar módulo en segundo plano"
+                description="Ejecuta Discord Flatpak invisible en Modo Juego."
+                checked={settings.background_enabled}
+                disabled={busy}
+                onChange={(val) => void patchSettings({ background_enabled: val })}
+              />
+            </PanelSectionRow>
+
+            {settings.background_enabled && (
+              <>
+                <PanelSectionRow>
+                  <ButtonItem
+                    layout="below"
+                    disabled={
+                      busy || isDesktopMode || (!discord.flatpak_installed && !discord.running)
+                    }
+                    onClick={() => void handleToggleDiscord()}
+                  >
+                    {isDesktopMode
+                      ? "Control pausado en Modo Escritorio"
+                      : discord.running
+                        ? "Cerrar Discord (liberar RAM)"
+                        : "Abrir Discord en segundo plano"}
+                  </ButtonItem>
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <ToggleField
+                    label="Iniciar automáticamente al entrar"
+                    description="Lanza Discord invisible al cargar Decky en Modo Juego."
+                    checked={settings.auto_start_discord}
+                    disabled={busy}
+                    onChange={(val) => void patchSettings({ auto_start_discord: val })}
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <DropdownItem
+                    label="Instalación Flatpak"
+                    rgOptions={flatpakOptions}
+                    selectedOption={settings.flatpak_app_id}
+                    disabled={busy}
+                    onChange={(opt) =>
+                      void patchSettings({ flatpak_app_id: opt.data as FlatpakAppId })
+                    }
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <DropdownItem
+                    label="Compositor invisible"
+                    rgOptions={backendOptions}
+                    selectedOption={settings.headless_backend}
+                    disabled={busy}
+                    onChange={(opt) =>
+                      void patchSettings({ headless_backend: opt.data as HeadlessBackend })
+                    }
+                  />
+                </PanelSectionRow>
+              </>
+            )}
+          </PanelSection>
+
+          <PanelSection title="DISCORD RICH PRESENCE">
+            <PanelSectionRow>
+              <ToggleField
+                label="Reportar juego actual en Discord"
+                checked={settings.presence_enabled}
+                disabled={busy}
+                onChange={(val) => void patchSettings({ presence_enabled: val })}
+              />
+            </PanelSectionRow>
+
+            {settings.presence_enabled && (
+              <>
+                <PanelSectionRow>
+                  <DropdownItem
+                    label="Formato del estado"
+                    rgOptions={presenceModeOptions}
+                    selectedOption={settings.presence_mode}
+                    disabled={busy}
+                    onChange={(opt) =>
+                      void patchSettings({ presence_mode: opt.data as PresenceMode })
+                    }
+                  />
+                </PanelSectionRow>
+
+                {settings.presence_mode !== "game_only" && (
+                  <PanelSectionRow>
+                    <DropdownItem
+                      label="Idioma del texto"
+                      rgOptions={prepositionOptions}
+                      selectedOption={settings.presence_preposition}
+                      disabled={busy}
+                      onChange={(opt) =>
+                        void patchSettings({
+                          presence_preposition: opt.data as PresencePreposition,
+                        })
+                      }
+                    />
+                  </PanelSectionRow>
+                )}
+
+                <PanelSectionRow>
+                  <ToggleField
+                    label="Mostrar ícono del juego"
+                    description="Usa la carátula oficial de Steam (o SteamGridDB si se configura)."
+                    checked={settings.show_game_icon}
+                    disabled={busy}
+                    onChange={(val) => void patchSettings({ show_game_icon: val })}
+                  />
+                </PanelSectionRow>
+
+                {settings.presence_mode !== "game_only" && (
+                  <PanelSectionRow>
+                    <ToggleField
+                      label="Mostrar ícono de distro / dispositivo"
+                      description="Añade el ícono monocromático de Bazzite, SteamOS, Deck, Machine o HTPC."
+                      checked={settings.show_platform_icon}
+                      disabled={busy}
+                      onChange={(val) => void patchSettings({ show_platform_icon: val })}
+                    />
+                  </PanelSectionRow>
+                )}
+
+                <PanelSectionRow>
+                  <ToggleField
+                    label="Mostrar tiempo jugado"
+                    checked={settings.show_elapsed_time}
+                    disabled={busy}
+                    onChange={(val) => void patchSettings({ show_elapsed_time: val })}
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <ButtonItem layout="below" disabled={busy} onClick={() => void handleReconnect()}>
+                    Reconectar / Sincronizar Presence ahora
+                  </ButtonItem>
+                </PanelSectionRow>
+              </>
+            )}
+          </PanelSection>
+
+          <PanelSection title="NOTIFICACIONES EN MODO JUEGO">
+            <PanelSectionRow>
+              <ToggleField
+                label="Notificaciones silenciosas en Steam"
+                description="Muestra avisos de Discord sin sonido y sin abrir la interfaz de Discord."
+                checked={settings.notifications_enabled}
+                disabled={busy}
+                onChange={(val) => void patchSettings({ notifications_enabled: val })}
+              />
+            </PanelSectionRow>
+
+            {settings.notifications_enabled && (
+              <>
+                <PanelSectionRow>
+                  <Field
+                    label="Puente D-Bus"
+                    description={`Modo: ${notifications.mode} · Enviadas: ${notifications.forwarded_count}`}
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <ToggleField
+                    label="Bloquear audio de Discord (Modo Juego)"
+                    description="Bloquea el audio de Discord en el sandbox de Modo Juego (Escritorio mantiene audio normal)."
+                    checked={settings.suppress_discord_sounds}
+                    disabled={busy}
+                    onChange={(val) => void patchSettings({ suppress_discord_sounds: val })}
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <SliderField
+                    label="Duración del aviso (segundos)"
+                    value={Math.round(settings.notification_duration_ms / 1000)}
+                    min={2}
+                    max={15}
+                    step={1}
+                    showValue
+                    onChange={(secs) =>
+                      void patchSettings({ notification_duration_ms: secs * 1000 })
+                    }
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <ButtonItem
+                    layout="below"
+                    disabled={busy}
+                    onClick={() => void handleTestNotification()}
+                  >
+                    Probar notificación silenciosa
+                  </ButtonItem>
+                </PanelSectionRow>
+              </>
+            )}
+          </PanelSection>
+
+          <PanelSection title="QAM Y CONFIGURACIÓN TÉCNICA">
+            <PanelSectionRow>
+              <ToggleField
+                label="Casilla dedicada en QAM"
+                description="Muestra el ícono propio de Discord en la barra lateral del QAM."
+                checked={settings.dedicated_qam_tab}
+                disabled={busy}
+                onChange={(val) => void patchSettings({ dedicated_qam_tab: val })}
+              />
+            </PanelSectionRow>
+
             <PanelSectionRow>
               <ToggleField
                 label="Usar Client ID personalizado (secundario)"
-                description="Opcional. Por defecto el plugin usa el catálogo oficial de Discord sin configurar nada."
+                description="Opcional. Por defecto se usa el catálogo oficial de Discord sin configurar nada."
                 checked={settings.use_custom_client_id}
                 disabled={busy}
                 onChange={async (val) => {
@@ -779,11 +871,12 @@ export const PluginPanel: FC = () => {
                       discord_client_id: trimmed,
                     });
                   } else {
-                    setFeedback("Introduce un Client ID numérico antes de activarlo.");
+                    setFeedback("Escribe primero un Client ID numérico o déjalo desactivado.");
                   }
                 }}
               />
             </PanelSectionRow>
+
             <PanelSectionRow>
               <TextField
                 label="Discord Application Client ID (opcional)"
@@ -791,41 +884,54 @@ export const PluginPanel: FC = () => {
                 onChange={(e) => setClientIdDraft(e.target.value)}
               />
             </PanelSectionRow>
+
             {(settings.discord_client_id || clientIdDraft) && (
               <PanelSectionRow>
                 <ButtonItem
                   layout="below"
                   disabled={busy}
                   onClick={async () => {
-                    setClientIdDraft("");
-                    await patchSettings({
-                      use_custom_client_id: false,
-                      discord_client_id: "",
-                    });
-                    setFeedback("Client ID eliminado. Usando modo automático oficial.");
+                    setBusy(true);
+                    try {
+                      const saved = await apiUpdateSettings({
+                        use_custom_client_id: false,
+                        discord_client_id: "",
+                      });
+                      syncDraftsFromSettings(saved);
+                      await refreshStatus();
+                      setFeedback("Client ID borrado. Usando catálogo oficial automático.");
+                    } finally {
+                      setBusy(false);
+                    }
                   }}
                 >
-                  Borrar Client ID (volver a modo automático)
+                  Borrar Client ID y usar modo automático
                 </ButtonItem>
               </PanelSectionRow>
             )}
+
             <PanelSectionRow>
               <DropdownItem
-                label="Origen de íconos monocromáticos"
-                rgOptions={iconAssetModeOptions}
+                label="Origen de íconos de plataforma"
+                rgOptions={iconModeOptions}
                 selectedOption={settings.icon_asset_mode}
-                onChange={(opt) => void patchSettings({ icon_asset_mode: opt.data })}
+                disabled={busy}
+                onChange={(opt) =>
+                  void patchSettings({ icon_asset_mode: opt.data as IconAssetMode })
+                }
               />
             </PanelSectionRow>
+
             {settings.icon_asset_mode === "external_url" && (
               <PanelSectionRow>
                 <TextField
-                  label="URL base HTTPS de íconos PNG"
+                  label="URL base de íconos PNG"
                   value={iconBaseUrlDraft}
                   onChange={(e) => setIconBaseUrlDraft(e.target.value)}
                 />
               </PanelSectionRow>
             )}
+
             <PanelSectionRow>
               <TextField
                 label="SteamGridDB API Key (opcional, No-Steam)"
@@ -833,6 +939,21 @@ export const PluginPanel: FC = () => {
                 onChange={(e) => setSgdbKeyDraft(e.target.value)}
               />
             </PanelSectionRow>
+
+            <PanelSectionRow>
+              <DropdownItem
+                label="Compatibilidad Discord Phoenix"
+                rgOptions={phoenixOptions}
+                selectedOption={settings.phoenix_compatibility_mode}
+                disabled={busy}
+                onChange={(opt) =>
+                  void patchSettings({
+                    phoenix_compatibility_mode: opt.data as PhoenixMode,
+                  })
+                }
+              />
+            </PanelSectionRow>
+
             <PanelSectionRow>
               <TextField
                 label="Socket IPC personalizado (Phoenix)"
@@ -840,6 +961,7 @@ export const PluginPanel: FC = () => {
                 onChange={(e) => setCustomSocketDraft(e.target.value)}
               />
             </PanelSectionRow>
+
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
@@ -875,6 +997,7 @@ export const PluginPanel: FC = () => {
                 Guardar ajustes avanzados
               </ButtonItem>
             </PanelSectionRow>
+
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
@@ -894,29 +1017,31 @@ export const PluginPanel: FC = () => {
                 Restablecer valores por defecto
               </ButtonItem>
             </PanelSectionRow>
-          </>
-        )}
-      </PanelSection>
+          </PanelSection>
+        </>
+      )}
 
-      {/* 5. Actualizaciones (GitHub Releases con TLS verificado) */}
-      <PanelSection title="5. Actualizaciones">
+      {/* 3. ACTUALIZACIONES Y SISTEMA — Pie limpio al estilo del diseño */}
+      <PanelSection title="ACTUALIZACIONES Y SISTEMA">
         <PanelSectionRow>
-          <Field
-            label={`Versión instalada: v${status.version}`}
-            description={
-              updateInstallState?.ok && updateInstallState.reload_required
-                ? `v${updateInstallState.installed_version} instalada (${updateInstallState.files_updated} archivos). Reinicia Steam para aplicar los cambios y evitar íconos duplicados en el QAM.`
-                : updateInstallState?.error
-                  ? `Error al instalar: ${updateInstallState.error}`
-                  : updateInfo
-                    ? updateInfo.ok
+          <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "4px" }}>
+            <div style={{ fontSize: "14px", fontWeight: 600, color: "#F2F3F5" }}>
+              Discord Integration v{status.version}
+            </div>
+            {(updateInstallState || updateInfo) && (
+              <div style={{ fontSize: "11px", color: "#B5BAC1", lineHeight: 1.35 }}>
+                {updateInstallState?.ok && updateInstallState.reload_required
+                  ? `v${updateInstallState.installed_version} instalada (${updateInstallState.files_updated} archivos). Reinicia Steam para aplicarla limpiamente.`
+                  : updateInstallState?.error
+                    ? `Error al instalar: ${updateInstallState.error}`
+                    : updateInfo?.ok
                       ? updateInfo.update_available
                         ? `Nueva versión disponible: v${updateInfo.latest_version} (${updateInfo.asset_name || "ZIP"})`
                         : `Estás en la última versión (v${updateInfo.latest_version}).`
-                      : `No se pudo comprobar: ${updateInfo.error || "error de red"}`
-                    : "Comprueba y descarga actualizaciones oficiales desde GitHub (TLS verificado)."
-            }
-          />
+                      : `No se pudo comprobar: ${updateInfo?.error || "error de red"}`}
+              </div>
+            )}
+          </div>
         </PanelSectionRow>
 
         <PanelSectionRow>
@@ -925,7 +1050,7 @@ export const PluginPanel: FC = () => {
             disabled={busy || updateChecking || updateInstalling}
             onClick={() => void handleCheckForUpdates()}
           >
-            {updateChecking ? "Buscando actualizaciones..." : "Buscar actualizaciones (GitHub)"}
+            {updateChecking ? "Buscando actualizaciones..." : "Actualizar"}
           </ButtonItem>
         </PanelSectionRow>
 
@@ -942,6 +1067,23 @@ export const PluginPanel: FC = () => {
             </ButtonItem>
           </PanelSectionRow>
         )}
+
+        <PanelSectionRow>
+          <div
+            style={{
+              width: "100%",
+              textAlign: "center",
+              fontSize: "10px",
+              color: "#7E848E",
+              lineHeight: 1.4,
+              paddingTop: "8px",
+              borderTop: "1px solid rgba(255, 255, 255, 0.07)",
+            }}
+          >
+            Discord Integration (MIT) · Discord es una marca registrada de Discord Inc. Este plugin
+            independiente no está afiliado, patrocinado ni avalado por Discord Inc.
+          </div>
+        </PanelSectionRow>
       </PanelSection>
     </div>
   );

@@ -1,30 +1,222 @@
 import { toaster } from "@decky/api";
+import { Navigation, Router } from "@decky/ui";
 import { FaDiscord, FaPhoneAlt } from "react-icons/fa";
 import type { DiscordNotificationPayload } from "../types/plugin";
+import { PROJECT_ICON_DATA_URI } from "./projectIconDataUri";
+
+export const GALAXIAGATA_STEAM_URL = "https://steamcommunity.com/id/galaxiagata/";
+
+interface SteamWindowLike {
+  NavigateToSteamWeb?: (url: string) => void;
+  Navigator?: {
+    ExternalWeb?: (url: string) => void;
+  };
+  SteamClient?: {
+    Window?: {
+      BringToFront?: () => void;
+    };
+  };
+  BrowserWindow?: {
+    document?: Document;
+  };
+}
+
+const DDI_TOAST_STYLE_ID = "ddi-steam-toast-style";
+const DDI_TOAST_CSS = `
+.DeckyGamepadUIPopupToast.ddi-steam-toast {
+  overflow: hidden !important;
+}
+.DeckyGamepadUIPopupToast.ddi-steam-toast > div:first-child {
+  overflow: hidden !important;
+  flex-shrink: 0 !important;
+  align-self: stretch !important;
+  height: auto !important;
+  min-width: 56px !important;
+  aspect-ratio: 1 / 1;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.DeckyGamepadUIPopupToast.ddi-steam-toast > div:first-child > *,
+.DeckyGamepadUIPopupToast.ddi-steam-toast > div:first-child > img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 0 !important;
+}
+.DeckyGamepadUIQAMToast.ddi-steam-toast {
+  overflow: hidden !important;
+}
+.DeckyGamepadUIQAMToast.ddi-steam-toast > div > div:first-child {
+  overflow: hidden !important;
+  flex-shrink: 0 !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+}
+.DeckyGamepadUIQAMToast.ddi-steam-toast > div > div:first-child > *,
+.DeckyGamepadUIQAMToast.ddi-steam-toast > div > div:first-child > img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+`;
+
+function injectDdiToastCss(doc: Document | null | undefined): void {
+  try {
+    if (!doc || !doc.head) return;
+    let styleEl = doc.getElementById(DDI_TOAST_STYLE_ID) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = doc.createElement("style");
+      styleEl.id = DDI_TOAST_STYLE_ID;
+      doc.head.appendChild(styleEl);
+    }
+    if (styleEl.textContent !== DDI_TOAST_CSS) {
+      styleEl.textContent = DDI_TOAST_CSS;
+    }
+  } catch {
+    // Graceful no-op if a window document is inaccessible
+  }
+}
+
+function ensureToastCssInAllSteamWindows(): void {
+  injectDdiToastCss(document);
+  try {
+    const winStore = (
+      Router as unknown as {
+        WindowStore?: {
+          GamepadUIMainWindowInstance?: SteamWindowLike;
+          SteamUIWindows?: SteamWindowLike[];
+        };
+      }
+    )?.WindowStore;
+    injectDdiToastCss(winStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document);
+    if (Array.isArray(winStore?.SteamUIWindows)) {
+      for (const w of winStore.SteamUIWindows) {
+        injectDdiToastCss(w?.BrowserWindow?.document);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Opens GalaxiaGata's Steam profile directly inside Steam's built-in GamepadUI
+ * web browser (compatible with both Gaming Mode and Desktop Steam).
+ */
+export function openGalaxiaGataSteamProfile(): void {
+  try {
+    Navigation.CloseSideMenus?.();
+  } catch {
+    // Ignore if side menus are already closed
+  }
+
+  try {
+    const winStore = (
+      Router as unknown as {
+        WindowStore?: {
+          GamepadUIMainWindowInstance?: SteamWindowLike;
+          SteamUIWindows?: SteamWindowLike[];
+        };
+      }
+    )?.WindowStore;
+
+    const focusedWin = (
+      window as unknown as {
+        SteamUIStore?: { GetFocusedWindowInstance?: () => SteamWindowLike | undefined };
+      }
+    ).SteamUIStore?.GetFocusedWindowInstance?.();
+
+    const candidates: SteamWindowLike[] = [];
+    if (winStore?.GamepadUIMainWindowInstance) {
+      candidates.push(winStore.GamepadUIMainWindowInstance);
+    }
+    if (Array.isArray(winStore?.SteamUIWindows)) {
+      for (const w of winStore.SteamUIWindows) {
+        if (w && !candidates.includes(w)) {
+          candidates.push(w);
+        }
+      }
+    }
+    if (focusedWin && !candidates.includes(focusedWin)) {
+      candidates.push(focusedWin);
+    }
+
+    // 1. Prefer Steam's native integrated Steam Community view
+    for (const candidate of candidates) {
+      if (typeof candidate?.NavigateToSteamWeb === "function") {
+        candidate.SteamClient?.Window?.BringToFront?.();
+        candidate.NavigateToSteamWeb(GALAXIAGATA_STEAM_URL);
+        return;
+      }
+    }
+
+    // 2. Next prefer Steam's integrated CEF browser tab
+    for (const candidate of candidates) {
+      if (typeof candidate?.Navigator?.ExternalWeb === "function") {
+        candidate.SteamClient?.Window?.BringToFront?.();
+        candidate.Navigator.ExternalWeb(GALAXIAGATA_STEAM_URL);
+        return;
+      }
+    }
+
+    // 3. Standard Decky Navigation helpers
+    if (typeof Navigation?.NavigateToSteamWeb === "function") {
+      Navigation.NavigateToSteamWeb(GALAXIAGATA_STEAM_URL);
+      return;
+    }
+    if (typeof Navigation?.NavigateToExternalWeb === "function") {
+      Navigation.NavigateToExternalWeb(GALAXIAGATA_STEAM_URL);
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+
+  try {
+    window.open(`steam://openurl/${GALAXIAGATA_STEAM_URL}`);
+  } catch {
+    // Ignore
+  }
+}
 
 /**
  * Displays a native Steam Gaming Mode toast notification:
  *  - Strictly silent (`playSound: false`)
  *  - Strictly non-interactive (`onClick` is a no-op; never launches or focuses Discord)
- *  - Large, centered Discord icon (or green incoming-call badge for calls)
+ *  - Full-bleed edge-clipped icon matching native SteamOS toast geometry (compatible
+ *    with stock SteamOS and CSS Loader themes)
  */
 export function showSilentDiscordToast(payload: DiscordNotificationPayload): void {
   const isCall = Boolean(payload.is_call);
   try {
+    ensureToastCssInAllSteamWindows();
     toaster.toast({
       title: payload.title || "Discord",
       body: payload.body || "",
+      className: "ddi-steam-toast",
       duration: Math.max(2000, Math.min(15000, payload.duration_ms || 5000)),
       playSound: false,
       showToast: true,
       logo: (
         <div
+          ref={(el) => {
+            if (el?.ownerDocument) {
+              injectDdiToastCss(el.ownerDocument);
+            }
+          }}
           style={{
             width: "100%",
             height: "100%",
-            minWidth: "42px",
-            minHeight: "42px",
-            borderRadius: "10px",
             background: isCall ? "#23A55A" : "#5865F2",
             color: "#FFFFFF",
             display: "flex",
@@ -32,7 +224,7 @@ export function showSilentDiscordToast(payload: DiscordNotificationPayload): voi
             justifyContent: "center",
           }}
         >
-          {isCall ? <FaPhoneAlt size={22} /> : <FaDiscord size={28} />}
+          {isCall ? <FaPhoneAlt size={26} /> : <FaDiscord size={36} />}
         </div>
       ),
       onClick: () => {
@@ -41,5 +233,43 @@ export function showSilentDiscordToast(payload: DiscordNotificationPayload): voi
     });
   } catch (err) {
     console.warn("[DeckyDiscordIntegration] Failed to display Steam toast:", err);
+  }
+}
+
+/**
+ * Easter egg toast displayed after pressing "Actualizar" 3 consecutive times
+ * when already on the latest version.
+ */
+export function showEasterEggToast(): void {
+  try {
+    ensureToastCssInAllSteamWindows();
+    toaster.toast({
+      title: "Decky Discord Integration",
+      body: "Hecho por GalaxiaGata ❤︎.",
+      className: "ddi-steam-toast",
+      duration: 6000,
+      playSound: false,
+      showToast: true,
+      logo: (
+        <img
+          src={PROJECT_ICON_DATA_URI}
+          alt="Decky Discord Integration"
+          ref={(el) => {
+            if (el?.ownerDocument) {
+              injectDdiToastCss(el.ownerDocument);
+            }
+          }}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+          }}
+        />
+      ),
+      onClick: () => openGalaxiaGataSteamProfile(),
+    });
+  } catch (err) {
+    console.warn("[DeckyDiscordIntegration] Failed to display easter egg toast:", err);
   }
 }

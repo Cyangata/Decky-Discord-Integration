@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.1.0-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.2.0-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -61,7 +61,7 @@ flowchart LR
 
 ---
 
-## Features (v1.1.0)
+## Features (v1.2.0)
 
 ### 1. Headless Background Discord
 - Automatically detects Flatpak Discord installed via **Discover** (SteamOS) or **Bazaar** (Bazzite).
@@ -124,6 +124,8 @@ Once installed, you can check for and install future stable releases directly fr
 
 ## Security & Discord ToS Notes
 
+For the full security model, threat analysis, and vulnerability disclosure instructions, see [SECURITY.md](SECURITY.md).
+
 - **No root privileges:** `plugin.json` sets `"flags": []`; the backend runs strictly as the normal session user.
 - **No client modification or token access:** The plugin never injects code into Electron, never opens remote debugging ports, and never reads Discord auth tokens.
 - **Minimal Flatpak bus exposure:** Only `org.freedesktop.Notifications` and `org.kde.StatusNotifierWatcher` are passed to `flatpak run`; the Flatpak filesystem and privileged portals remain sandboxed.
@@ -138,6 +140,13 @@ Because the plugin relies only on external OS interfaces (**Gamescope headless**
 ---
 
 ## Changelog
+
+### v1.2.0
+- Redesigned the QAM interface with a Discord-integrated live status card (`ESTADO EN VIVO`), 4-position local status slider (`ACTIVO`, `NO MOLESTAR`, `OCULTAR JUEGO`, `DESCONECTAR`), collapsible advanced options drawer, and clean updater footer.
+- Fixed Steam Gaming Mode toast icon clipping and sizing across stock SteamOS and CSS Loader themes using full-bleed `overflow: hidden` toast styling across all Steam CEF windows.
+- Redesigned the monochrome `steam-deck` icon (`assets/icons/steam-deck.svg` & `.png`, plus QAM preview) into a centered, larger minimalist Steam Deck emblem matching `steamos.svg`.
+- Added [SECURITY.md](SECURITY.md) documenting the security model and vulnerability disclosure policy.
+- Added the 3-press updater easter egg with the project gamepad emblem toast and integrated GamepadUI browser navigation.
 
 ### v1.1.0
 - Added a built-in GitHub Releases self-updater with verified TLS 1.2+ across distros (Bazzite/Fedora, SteamOS/Arch, Debian/Ubuntu), strict ZIP/AST/manifest validation, and SemVer fallback parsing from release titles.

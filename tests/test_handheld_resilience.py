@@ -48,7 +48,8 @@ class TestHandheldResilience(unittest.IsolatedAsyncioTestCase):
         settings = PluginSettings(presence_mode="steam_deck")
 
         pm._current_game = None
-        await pm.set_game("3564860", "Stellar Blade™ Demo", True, settings)
+        with patch("ddi.ipc.discover_ipc_sockets", return_value=[]):
+            await pm.set_game("3564860", "Stellar Blade™ Demo", True, settings)
 
         hashed_url = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3564860/abc123/header.jpg"
         with patch.object(resolver, "_head_ok", return_value=False), \
@@ -73,24 +74,28 @@ class TestHandheldResilience(unittest.IsolatedAsyncioTestCase):
             settings = PluginSettings(custom_ipc_socket_path=sock, presence_mode="distro")
 
             # Game launched immediately at boot BEFORE Discord IPC exists
-            ok_before = await pm.set_game("2142790", "Fields of Mistria", True, settings)
-            self.assertFalse(ok_before)
-            assert pm.current_game is not None
-            original_start = pm.current_game.started_at
+            with patch(
+                "ddi.ipc.discover_ipc_sockets",
+                side_effect=lambda *_a, **_kw: [sock] if os.path.exists(sock) else [],
+            ):
+                ok_before = await pm.set_game("2142790", "Fields of Mistria", True, settings)
+                self.assertFalse(ok_before)
+                assert pm.current_game is not None
+                original_start = pm.current_game.started_at
 
-            # 15 seconds later, Discord finishes booting and opens discord-ipc-0
-            server = MockDiscordIPCServer(sock)
-            await server.start()
-            try:
-                ok_after = await pm.sync(settings)
-                self.assertTrue(ok_after)
-                act = server.received_activities[-1]
-                assert act is not None
-                self.assertEqual(act["details"], "Fields of Mistria en Bazzite")
-                self.assertEqual(act["timestamps"]["start"], original_start)
-                await ipc.close()
-            finally:
-                await server.stop()
+                # 15 seconds later, Discord finishes booting and opens discord-ipc-0
+                server = MockDiscordIPCServer(sock)
+                await server.start()
+                try:
+                    ok_after = await pm.sync(settings)
+                    self.assertTrue(ok_after)
+                    act = server.received_activities[-1]
+                    assert act is not None
+                    self.assertEqual(act["details"], "Fields of Mistria en Bazzite")
+                    self.assertEqual(act["timestamps"]["start"], original_start)
+                    await ipc.close()
+                finally:
+                    await server.stop()
 
     async def test_catalog_cooldown_resets_on_wake(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
