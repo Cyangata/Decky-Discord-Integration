@@ -28,8 +28,8 @@ VALID_PREPOSITIONS = ("en", "on")
 VALID_ICON_ASSET_MODES = ("asset_key", "external_url")
 
 DEFAULT_ICON_BASE_URL = (
-    "https://raw.githubusercontent.com/decky-discord-integration/"
-    "decky-discord-integration/main/assets/icons"
+    "https://raw.githubusercontent.com/Cyangata/"
+    "Decky-Discord-Integration/main/assets/icons"
 )
 # Legacy placeholder/removed IDs that must never be forced onto users
 RETIRED_CLIENT_IDS = ("1319428571048296448", "1586535849888055419")

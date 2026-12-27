@@ -8,7 +8,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_FOLDER_NAME = "decky-discord-integration"
-OUT_ZIP = ROOT / f"DeckyDiscordIntegration-v1.0.0.zip"
+RELEASES_DIR = ROOT / "releases"
+OUT_ZIP = RELEASES_DIR / "Decky Discord Integration.zip"
 
 INCLUDE_FILES = [
     "plugin.json",
@@ -33,6 +34,7 @@ def main() -> None:
             f"Missing built frontend bundle {dist_index}. Run `npm run build` first."
         )
 
+    RELEASES_DIR.mkdir(parents=True, exist_ok=True)
     if OUT_ZIP.exists():
         OUT_ZIP.unlink()
 

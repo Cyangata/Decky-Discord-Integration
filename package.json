@@ -1,8 +1,13 @@
 {
   "name": "decky-discord-integration",
   "version": "1.0.0",
+  "author": "Cyangata",
   "license": "MIT",
-  "description": "Decky Loader plugin for invisible Flatpak Discord background execution, Rich Presence with distro/device identity, silent Gaming Mode notifications, and v1.1.0 voice architecture.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cyangata/Decky-Discord-Integration.git"
+  },
+  "description": "Decky Loader plugin for headless Flatpak Discord background execution, Rich Presence with distro/device identity, and silent Gaming Mode notifications.",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
