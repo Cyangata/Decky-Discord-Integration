@@ -1,5 +1,11 @@
 import { callable } from "@decky/api";
-import type { PluginSettings, PluginStatus, VoiceStatus } from "../types/plugin";
+import type {
+  PluginSettings,
+  PluginStatus,
+  UpdateCheckResult,
+  UpdateInstallResult,
+  VoiceStatus,
+} from "../types/plugin";
 
 export const apiGetStatus = callable<[], PluginStatus>("get_status");
 export const apiGetSettings = callable<[], PluginSettings>("get_settings");
@@ -25,6 +31,11 @@ export const apiReportRunningGame = callable<
 
 export const apiSendTestNotification = callable<[], { ok: boolean; message?: string }>(
   "send_test_notification"
+);
+
+export const apiCheckForUpdates = callable<[], UpdateCheckResult>("check_for_updates");
+export const apiInstallLatestUpdate = callable<[], UpdateInstallResult>(
+  "install_latest_update"
 );
 
 export const apiGetVoiceState = callable<[], VoiceStatus>("get_voice_state");

@@ -169,3 +169,26 @@ export interface DiscordNotificationPayload {
   interactive: boolean;
   duration_ms: number;
 }
+
+export interface UpdateCheckResult {
+  ok: boolean;
+  current_version: string;
+  latest_version: string | null;
+  tag_name: string | null;
+  release_name: string | null;
+  release_url: string;
+  download_url: string | null;
+  asset_name: string | null;
+  asset_size: number;
+  update_available: boolean;
+  error: string | null;
+}
+
+export interface UpdateInstallResult {
+  ok: boolean;
+  installed_version: string | null;
+  files_updated: number;
+  reload_required: boolean;
+  already_up_to_date?: boolean;
+  error: string | null;
+}

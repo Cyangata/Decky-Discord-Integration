@@ -376,21 +376,33 @@ class DiscordBackgroundLauncher:
         backend: str,
         phoenix_mode: str = "auto",
         display_num: int = 91,
+        allow_audio: bool = False,
     ) -> Tuple[Optional[List[str]], List[str], Dict[str, str]]:
         """
         Build (virtual_display_cmd, flatpak_cmd, extra_env) cleanly for testing and execution.
 
-        Key design for Discord Phoenix readiness:
+        Key design for Discord Phoenix readiness & zero Gaming Mode audio:
         - `gamescope --backend headless` provides an isolated Wayland + XWayland session
           with ZERO output on the physical screen. Both Electron (X11) and Phoenix (GPUI/Wayland)
           stay strictly trapped inside the headless compositor.
         - `Xvfb` / `Xwayland` isolate X11 cleanly on a dedicated display number.
+        - When `allow_audio=False` (default in Gaming Mode v1.0.0), Flatpak's PulseAudio
+          and PipeWire sockets are stripped from the container namespace and ALSA/SDL/Chromium
+          audio outputs are disabled so Discord physically cannot emit ringtones or sounds
+          in Gaming Mode (Desktop Mode remains completely unaffected).
         """
         scope_flag = f"--{installation}" if installation in ("user", "system") else "--user"
         # Passing --start-minimized helps Electron stay hidden/unfocused (which ensures
         # Discord emits desktop notifications for every DM & server mention!).
-        # Even if Phoenix ignores it, the headless compositor prevents any visible window.
-        discord_args = ["--start-minimized"] if phoenix_mode != "phoenix" else []
+        # Passing --mute-audio instructs Chromium's AudioService to drop all audio output.
+        # Even if Phoenix ignores these flags, the headless compositor + Flatpak sandbox
+        # prevent any visible window or audio output.
+        if phoenix_mode == "phoenix":
+            discord_args: List[str] = []
+        else:
+            discord_args = ["--start-minimized"]
+            if not allow_audio:
+                discord_args.append("--mute-audio")
 
         # Critical for Gaming Mode notifications:
         # 1) Flatpak's com.discordapp.Discord manifest omits org.freedesktop.Notifications
@@ -404,6 +416,22 @@ class DiscordBackgroundLauncher:
             "--env=NOTIFY_IGNORE_PORTAL=1",
             "--env=GTK_USE_PORTAL=0",
         ]
+
+        # 4-layer Gaming Mode audio lockdown (Desktop Mode Discord is untouched):
+        # Strips PulseAudio + PipeWire sockets from the Flatpak mount namespace and
+        # blocks ALSA/SDL fallback so ringtones and notification sounds can NEVER play.
+        audio_lockdown_flags: List[str] = (
+            []
+            if allow_audio
+            else [
+                "--nosocket=pulseaudio",
+                "--nofilesystem=xdg-run/pipewire-0",
+                "--env=PULSE_SERVER=none",
+                "--env=PIPEWIRE_REMOTE=ddi-disabled",
+                "--env=SDL_AUDIODRIVER=dummy",
+                "--env=ALSA_CONFIG_PATH=/dev/null",
+            ]
+        )
 
         if backend == "gamescope":
             # In Phoenix/auto mode inside headless gamescope, allow both X11 and Wayland
@@ -426,6 +454,7 @@ class DiscordBackgroundLauncher:
                 "run",
                 scope_flag,
                 *socket_flags,
+                *audio_lockdown_flags,
                 *notif_flags,
                 app_id,
                 *discord_args,
@@ -449,6 +478,7 @@ class DiscordBackgroundLauncher:
                 scope_flag,
                 "--nosocket=wayland",
                 "--socket=x11",
+                *audio_lockdown_flags,
                 *notif_flags,
                 f"--env=DISPLAY={disp}",
                 app_id,
@@ -465,6 +495,7 @@ class DiscordBackgroundLauncher:
                 scope_flag,
                 "--nosocket=wayland",
                 "--socket=x11",
+                *audio_lockdown_flags,
                 *notif_flags,
                 f"--env=DISPLAY={disp}",
                 app_id,

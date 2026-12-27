@@ -8,6 +8,11 @@ import type { ReactNode } from "react";
  * Uses numeric ID `1001` (Steam uses 0..8 and Decky uses 999) so it never collides
  * with Steam or Decky built-in tabs, and degrades gracefully if `tabsHook` is
  * unavailable on a given Decky Loader version.
+ *
+ * Note: Decky Loader's own `TabsHook` frontend patch can occasionally display a
+ * cached/duplicate icon next to Decky's tab after hot-uninstalling and immediately
+ * reinstalling a plugin in the same Steam session; restarting Steam clears it cleanly
+ * without risking fragile monkey-patches against Steam's internal React fiber tree.
  */
 export const DISCORD_QAM_TAB_ID = 1001;
 
@@ -43,14 +48,8 @@ export function createDedicatedQamTabController(
       if (typeof tabsHook?.add !== "function") {
         return false;
       }
-      // Remove any stale registration first to guarantee zero duplicate icons
-      if (typeof tabsHook?.removeById === "function") {
-        try {
-          tabsHook.removeById(DISCORD_QAM_TAB_ID);
-        } catch {
-          // Ignore if not previously added
-        }
-      }
+      // Always clear any stale registration first before adding
+      removeSafely();
       tabsHook.add({
         id: DISCORD_QAM_TAB_ID,
         title: config.title,
@@ -75,15 +74,12 @@ export function createDedicatedQamTabController(
         if (registered) return true;
         return addSafely();
       }
-      if (registered) {
-        removeSafely();
-      }
+      removeSafely();
       return false;
     },
     unregister(): void {
-      if (registered) {
-        removeSafely();
-      }
+      // Always call removeSafely unconditionally on plugin dismount/uninstall
+      removeSafely();
     },
   };
 }

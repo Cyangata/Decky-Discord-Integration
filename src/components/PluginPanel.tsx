@@ -21,10 +21,14 @@ import type {
   PluginStatus,
   PresenceMode,
   PresencePreposition,
+  UpdateCheckResult,
+  UpdateInstallResult,
 } from "../types/plugin";
 import {
+  apiCheckForUpdates,
   apiGetSettings,
   apiGetStatus,
+  apiInstallLatestUpdate,
   apiReconnectIpc,
   apiResetSettings,
   apiSendTestNotification,
@@ -43,6 +47,10 @@ export const PluginPanel: FC = () => {
   const [iconBaseUrlDraft, setIconBaseUrlDraft] = useState<string>("");
   const [sgdbKeyDraft, setSgdbKeyDraft] = useState<string>("");
   const [customSocketDraft, setCustomSocketDraft] = useState<string>("");
+  const [updateChecking, setUpdateChecking] = useState<boolean>(false);
+  const [updateInstalling, setUpdateInstalling] = useState<boolean>(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateInstallState, setUpdateInstallState] = useState<UpdateInstallResult | null>(null);
   const draftsInitializedRef = useRef<boolean>(false);
 
   const syncDraftsFromSettings = (s: PluginSettings) => {
@@ -217,6 +225,54 @@ export const PluginPanel: FC = () => {
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCheckForUpdates = async () => {
+    setUpdateChecking(true);
+    setUpdateInstallState(null);
+    try {
+      const res = await apiCheckForUpdates();
+      setUpdateInfo(res);
+    } catch (err) {
+      setUpdateInfo({
+        ok: false,
+        current_version: status?.version || "1.0.0",
+        latest_version: null,
+        tag_name: null,
+        release_name: null,
+        release_url: "https://github.com/Cyangata/Decky-Discord-Integration/releases",
+        download_url: null,
+        asset_name: null,
+        asset_size: 0,
+        update_available: false,
+        error: String(err),
+      });
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdateInstalling(true);
+    try {
+      const res = await apiInstallLatestUpdate();
+      setUpdateInstallState(res);
+      if (res.ok && res.reload_required) {
+        setFeedback(
+          `Actualización v${res.installed_version} instalada. Reinicia Steam para aplicarla limpiamente.`
+        );
+      }
+    } catch (err) {
+      setUpdateInstallState({
+        ok: false,
+        installed_version: null,
+        files_updated: 0,
+        reload_required: false,
+        error: String(err),
+      });
+    } finally {
+      setUpdateInstalling(false);
     }
   };
 
@@ -652,8 +708,8 @@ export const PluginPanel: FC = () => {
 
             <PanelSectionRow>
               <ToggleField
-                label="Silenciar sonidos de Discord"
-                description="Silencia el audio de notificaciones de Discord vía PipeWire/PulseAudio."
+                label="Bloquear audio de Discord (Modo Juego)"
+                description="Bloquea el audio de Discord en el sandbox de Modo Juego (Escritorio mantiene audio normal)."
                 checked={settings.suppress_discord_sounds}
                 disabled={busy}
                 onChange={(val) => void patchSettings({ suppress_discord_sounds: val })}
@@ -893,6 +949,52 @@ export const PluginPanel: FC = () => {
               </ButtonItem>
             </PanelSectionRow>
           </>
+        )}
+      </PanelSection>
+
+      {/* 6. Actualizaciones (GitHub Releases con TLS verificado) */}
+      <PanelSection title="6. Actualizaciones">
+        <PanelSectionRow>
+          <Field
+            label={`Versión instalada: v${status.version}`}
+            description={
+              updateInstallState?.ok && updateInstallState.reload_required
+                ? `v${updateInstallState.installed_version} instalada (${updateInstallState.files_updated} archivos). Reinicia Steam para aplicar los cambios y evitar íconos duplicados en el QAM.`
+                : updateInstallState?.error
+                  ? `Error al instalar: ${updateInstallState.error}`
+                  : updateInfo
+                    ? updateInfo.ok
+                      ? updateInfo.update_available
+                        ? `Nueva versión disponible: v${updateInfo.latest_version} (${updateInfo.asset_name || "ZIP"})`
+                        : `Estás en la última versión (v${updateInfo.latest_version}).`
+                      : `No se pudo comprobar: ${updateInfo.error || "error de red"}`
+                    : "Comprueba y descarga actualizaciones oficiales desde GitHub (TLS verificado)."
+            }
+          />
+        </PanelSectionRow>
+
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            disabled={busy || updateChecking || updateInstalling}
+            onClick={() => void handleCheckForUpdates()}
+          >
+            {updateChecking ? "Buscando actualizaciones..." : "Buscar actualizaciones (GitHub)"}
+          </ButtonItem>
+        </PanelSectionRow>
+
+        {updateInfo?.ok && updateInfo.update_available && !updateInstallState?.reload_required && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={busy || updateChecking || updateInstalling}
+              onClick={() => void handleInstallUpdate()}
+            >
+              {updateInstalling
+                ? `Instalando v${updateInfo.latest_version}...`
+                : `Instalar actualización v${updateInfo.latest_version}`}
+            </ButtonItem>
+          </PanelSectionRow>
         )}
       </PanelSection>
     </div>

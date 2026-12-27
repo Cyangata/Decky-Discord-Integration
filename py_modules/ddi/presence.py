@@ -22,6 +22,7 @@ from .identity import (
 )
 from .ipc import DiscordIPCClient, DiscordIPCError
 from .settings import PluginSettings, is_safe_public_https_url
+from .tls import build_verified_ssl_context
 
 MAX_CACHE_ENTRIES = 256
 
@@ -96,7 +97,9 @@ class GameArtworkResolver:
             headers={"User-Agent": "DeckyDiscordIntegration/1.0.0"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(
+                req, timeout=self.timeout, context=build_verified_ssl_context()
+            ) as resp:
                 return 200 <= resp.status < 400
         except Exception:
             return False
@@ -109,7 +112,9 @@ class GameArtworkResolver:
             headers={"User-Agent": "DeckyDiscordIntegration/1.0.0"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(
+                req, timeout=self.timeout, context=build_verified_ssl_context()
+            ) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             entry = data.get(str(app_id)) or {}
             if not entry.get("success"):
@@ -131,10 +136,11 @@ class GameArtworkResolver:
             "User-Agent": "DeckyDiscordIntegration/1.0.0",
         }
         try:
+            ssl_ctx = build_verified_ssl_context()
             encoded = urllib.parse.quote(title)
             search_url = f"https://www.steamgriddb.com/api/v2/search/autocomplete/{encoded}"
             req = urllib.request.Request(search_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=ssl_ctx) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             matches = data.get("data") or []
             if not matches:
@@ -145,7 +151,7 @@ class GameArtworkResolver:
 
             icons_url = f"https://www.steamgriddb.com/api/v2/icons/game/{sgdb_id}"
             req2 = urllib.request.Request(icons_url, headers=headers)
-            with urllib.request.urlopen(req2, timeout=self.timeout) as resp2:
+            with urllib.request.urlopen(req2, timeout=self.timeout, context=ssl_ctx) as resp2:
                 icons_data = json.loads(resp2.read().decode("utf-8"))
             for item in icons_data.get("data") or []:
                 url = item.get("url")
@@ -154,7 +160,7 @@ class GameArtworkResolver:
 
             grids_url = f"https://www.steamgriddb.com/api/v2/grids/game/{sgdb_id}"
             req3 = urllib.request.Request(grids_url, headers=headers)
-            with urllib.request.urlopen(req3, timeout=self.timeout) as resp3:
+            with urllib.request.urlopen(req3, timeout=self.timeout, context=ssl_ctx) as resp3:
                 grids_data = json.loads(resp3.read().decode("utf-8"))
             for item in grids_data.get("data") or []:
                 url = item.get("url")
@@ -252,7 +258,9 @@ class PlatformIconResolver:
         )
         names: set[str] = set()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(
+                req, timeout=self.timeout, context=build_verified_ssl_context()
+            ) as resp:
                 items = json.loads(resp.read().decode("utf-8"))
             if isinstance(items, list):
                 for item in items:
@@ -275,7 +283,9 @@ class PlatformIconResolver:
         )
         ok = False
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(
+                req, timeout=self.timeout, context=build_verified_ssl_context()
+            ) as resp:
                 ok = 200 <= resp.status < 400
         except Exception:
             ok = False

@@ -20,6 +20,8 @@ import time
 import urllib.request
 from typing import Dict, Optional, Tuple
 
+from .tls import build_verified_ssl_context
+
 
 DETECTABLE_API_URL = "https://discord.com/api/v10/applications/detectable"
 # Official Discord detectable Application ID for "Steam" (universal fallback
@@ -172,7 +174,9 @@ class DiscordAppCatalog:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(
+                req, timeout=self.timeout, context=build_verified_ssl_context()
+            ) as resp:
                 raw_bytes = resp.read(MAX_COMPRESSED_BYTES + 1)
                 if len(raw_bytes) > MAX_COMPRESSED_BYTES:
                     raise ValueError("Discord catalog payload exceeds 16 MiB safety bound")

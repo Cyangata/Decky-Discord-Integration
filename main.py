@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from pathlib import Path
 import sys
 import time
 from typing import Any, Coroutine, Dict, Optional, Set
@@ -44,6 +45,7 @@ from ddi.presence import GameArtworkResolver, PresenceManager
 from ddi.session import SessionInfo, detect_session_mode
 from ddi.settings import SettingsManager
 from ddi.steam_detector import SteamProcessDetector
+from ddi.updater import PluginUpdater
 from ddi.voice import PlannedVoiceController
 
 
@@ -80,6 +82,7 @@ class Plugin:
         self._launcher: Optional[DiscordBackgroundLauncher] = None
         self._notifications: Optional[NotificationBridge] = None
         self._steam_detector: Optional[SteamProcessDetector] = None
+        self._updater: Optional[PluginUpdater] = None
         self._voice: Optional[PlannedVoiceController] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
         self._background_tasks: Set[asyncio.Task[Any]] = set()
@@ -141,6 +144,12 @@ class Plugin:
         )
         user_home = getattr(decky, "DECKY_USER_HOME", os.path.expanduser("~"))
         self._steam_detector = SteamProcessDetector(user_home=user_home)
+        plugin_dir = Path(getattr(decky, "DECKY_PLUGIN_DIR", _PLUGIN_DIR))
+        self._updater = PluginUpdater(
+            plugin_dir=plugin_dir,
+            current_version=__version__,
+            logger=self._logger,
+        )
         self._voice = PlannedVoiceController(
             enabled_in_settings=settings.voice_module_enabled,
             krisp_preferred=settings.voice_krisp_preferred,
@@ -469,6 +478,9 @@ class Plugin:
     async def _migration(self) -> None:
         self._logger.info("Decky Discord Integration migration check complete.")
 
+    async def _uninstall(self) -> None:
+        self._logger.info("Decky Discord Integration uninstalled.")
+
     # --- Frontend Callable Methods ---
 
     async def get_settings(self) -> Dict[str, Any]:
@@ -719,6 +731,18 @@ class Plugin:
         )
         await self._on_discord_notification(notif)
         return {"ok": True}
+
+    # --- GitHub Releases Self-Updater Methods ---
+
+    async def check_for_updates(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._updater is not None
+        return await self._updater.check_for_updates()
+
+    async def install_latest_update(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._updater is not None
+        return await self._updater.install_latest_update()
 
     # --- Voice TBA v1.1.0 Callable Stubs ---
 

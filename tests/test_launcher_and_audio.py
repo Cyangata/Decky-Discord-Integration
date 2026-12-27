@@ -49,11 +49,18 @@ class TestLauncherAndAudio(unittest.TestCase):
         self.assertEqual(env, {})
         self.assertEqual(cmd_electron[:3], ["gamescope", "--backend", "headless"])
         self.assertIn("--nosocket=wayland", cmd_electron)
+        self.assertIn("--nosocket=pulseaudio", cmd_electron)
+        self.assertIn("--nofilesystem=xdg-run/pipewire-0", cmd_electron)
+        self.assertIn("--env=PULSE_SERVER=none", cmd_electron)
+        self.assertIn("--env=PIPEWIRE_REMOTE=ddi-disabled", cmd_electron)
+        self.assertIn("--env=SDL_AUDIODRIVER=dummy", cmd_electron)
+        self.assertIn("--env=ALSA_CONFIG_PATH=/dev/null", cmd_electron)
         self.assertIn("--talk-name=org.freedesktop.Notifications", cmd_electron)
         self.assertIn("--talk-name=org.kde.StatusNotifierWatcher", cmd_electron)
         self.assertIn("--env=NOTIFY_IGNORE_PORTAL=1", cmd_electron)
         self.assertIn("--env=GTK_USE_PORTAL=0", cmd_electron)
         self.assertIn("--start-minimized", cmd_electron)
+        self.assertIn("--mute-audio", cmd_electron)
 
         _, cmd_phoenix, _ = launcher.build_launch_plan(
             app_id="com.discordapp.Discord",
@@ -63,7 +70,10 @@ class TestLauncherAndAudio(unittest.TestCase):
         )
         self.assertIn("--system", cmd_phoenix)
         self.assertIn("--socket=wayland", cmd_phoenix)
+        self.assertIn("--nosocket=pulseaudio", cmd_phoenix)
+        self.assertIn("--nofilesystem=xdg-run/pipewire-0", cmd_phoenix)
         self.assertNotIn("--start-minimized", cmd_phoenix)
+        self.assertNotIn("--mute-audio", cmd_phoenix)
 
     def test_launch_plan_xvfb_fallback(self) -> None:
         launcher = DiscordBackgroundLauncher(
