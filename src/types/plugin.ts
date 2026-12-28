@@ -38,6 +38,7 @@ export interface PluginSettings {
   suppress_discord_sounds: boolean;
   notification_rate_limit_ms: number;
   dedicated_qam_tab: boolean;
+  show_ram_usage: boolean;
   voice_module_enabled: boolean;
   voice_krisp_preferred: boolean;
 }
@@ -57,6 +58,24 @@ export interface FlatpakInstallation {
   installation: string;
 }
 
+export interface FlatpakInstallerStatus {
+  state:
+    | "idle"
+    | "checking_remote"
+    | "downloading"
+    | "repairing"
+    | "retrying"
+    | "installed"
+    | "error"
+    | "cancelled";
+  active: boolean;
+  progress: number;
+  attempt: number;
+  max_attempts: number;
+  message: string;
+  last_error: string | null;
+}
+
 export interface DiscordRunnerStatus {
   enabled: boolean;
   running: boolean;
@@ -73,6 +92,7 @@ export interface DiscordRunnerStatus {
   started_at: number | null;
   audio_tool: string | null;
   last_error: string | null;
+  installer?: FlatpakInstallerStatus;
 }
 
 export interface GameSession {

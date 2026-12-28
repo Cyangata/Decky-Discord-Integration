@@ -1,5 +1,6 @@
 import { callable } from "@decky/api";
 import type {
+  FlatpakInstallerStatus,
   PluginSettings,
   PluginStatus,
   UpdateCheckResult,
@@ -32,6 +33,15 @@ export const apiReportRunningGame = callable<
 export const apiSendTestNotification = callable<[], { ok: boolean; message?: string }>(
   "send_test_notification"
 );
+
+export const apiInstallDiscordFlatpak = callable<
+  [],
+  { ok: boolean; error?: string; installer?: FlatpakInstallerStatus }
+>("install_discord_flatpak");
+export const apiCancelDiscordFlatpakInstall = callable<
+  [],
+  { ok: boolean; installer?: FlatpakInstallerStatus }
+>("cancel_discord_flatpak_install");
 
 export const apiCheckForUpdates = callable<[], UpdateCheckResult>("check_for_updates");
 export const apiInstallLatestUpdate = callable<[], UpdateInstallResult>(

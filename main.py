@@ -37,6 +37,7 @@ except ImportError:  # pragma: no cover - standalone fallback for local tests
 
 from ddi import __version__
 from ddi.catalog import DiscordAppCatalog, OFFICIAL_STEAM_APP_ID
+from ddi.flatpak_installer import FlatpakDiscordInstaller
 from ddi.identity import SystemIdentity, detect_system_identity
 from ddi.ipc import DiscordIPCClient
 from ddi.launcher import DiscordBackgroundLauncher, detect_discord_processes
@@ -80,6 +81,7 @@ class Plugin:
         self._ipc: Optional[DiscordIPCClient] = None
         self._presence: Optional[PresenceManager] = None
         self._launcher: Optional[DiscordBackgroundLauncher] = None
+        self._flatpak_installer: Optional[FlatpakDiscordInstaller] = None
         self._notifications: Optional[NotificationBridge] = None
         self._steam_detector: Optional[SteamProcessDetector] = None
         self._updater: Optional[PluginUpdater] = None
@@ -137,6 +139,12 @@ class Plugin:
             logger=self._logger,
         )
         self._launcher = DiscordBackgroundLauncher(logger=self._logger)
+        self._flatpak_installer = FlatpakDiscordInstaller(
+            is_installed_fn=self._is_discord_flatpak_installed,
+            on_status_change=self._emit_status_update,
+            on_installed=self._on_discord_flatpak_installed,
+            logger=self._logger,
+        )
         self._notifications = NotificationBridge(
             on_notification=self._on_discord_notification,
             rate_limit_ms=settings.notification_rate_limit_ms,
@@ -154,6 +162,21 @@ class Plugin:
             enabled_in_settings=settings.voice_module_enabled,
             krisp_preferred=settings.voice_krisp_preferred,
         )
+
+    async def _is_discord_flatpak_installed(self) -> bool:
+        if not self._launcher:
+            return False
+        found = await self._launcher.discover_flatpaks(force_refresh=True)
+        return len(found) > 0
+
+    async def _on_discord_flatpak_installed(self) -> None:
+        if not self._running or not self._settings_mgr or not self._launcher:
+            return
+        settings = self._settings_mgr.current
+        session = await asyncio.to_thread(self._detect_session)
+        self._last_session = session
+        if not session.is_desktop and settings.background_enabled and settings.auto_start_discord:
+            await self._start_discord_after_notifications()
 
     async def _on_discord_notification(self, notif: DiscordNotification) -> None:
         settings = self._settings_mgr.current if self._settings_mgr else None
@@ -398,7 +421,13 @@ class Plugin:
         if not (settings.background_enabled and settings.auto_start_discord):
             return
         res = await self._launcher.start(settings)
-        if res.get("ok") and settings.presence_enabled:
+        if not res.get("ok") and self._flatpak_installer is not None:
+            if not await self._is_discord_flatpak_installed():
+                self._logger.info(
+                    "Flatpak Discord not installed; starting automatic resilient Flathub install."
+                )
+                await self._flatpak_installer.start()
+        elif res.get("ok") and settings.presence_enabled:
             self._spawn_bg_task(
                 self._delayed_presence_sync(), name="ddi-boot-delayed-sync"
             )
@@ -463,6 +492,8 @@ class Plugin:
                 pass
             self._supervisor_task = None
 
+        if self._flatpak_installer:
+            await self._flatpak_installer.cancel()
         if self._notifications:
             await self._notifications.stop()
         if self._presence:
@@ -564,11 +595,15 @@ class Plugin:
         has_sgdb_key = bool(safe_settings.get("steamgriddb_api_key"))
         safe_settings["steamgriddb_api_key"] = ""
 
+        discord_status = await self._launcher.get_status(settings)
+        if self._flatpak_installer is not None:
+            discord_status["installer"] = self._flatpak_installer.get_status()
+
         return {
             "version": __version__,
             "system": self._identity.to_dict(),
             "session": session.to_dict(),
-            "discord": await self._launcher.get_status(settings),
+            "discord": discord_status,
             "presence": self._presence.get_status(settings),
             "notifications": self._notifications.get_status(),
             "voice": voice_state.to_dict(),
@@ -731,6 +766,19 @@ class Plugin:
         )
         await self._on_discord_notification(notif)
         return {"ok": True}
+
+    # --- Flatpak Discord Auto-Installer Methods ---
+
+    async def install_discord_flatpak(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._flatpak_installer is not None
+        return await self._flatpak_installer.start()
+
+    async def cancel_discord_flatpak_install(self) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._flatpak_installer is not None
+        await self._flatpak_installer.cancel()
+        return {"ok": True, "installer": self._flatpak_installer.get_status()}
 
     # --- GitHub Releases Self-Updater Methods ---
 

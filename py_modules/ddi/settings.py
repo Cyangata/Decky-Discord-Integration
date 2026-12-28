@@ -120,6 +120,7 @@ class PluginSettings:
 
     # 4. QAM UX
     dedicated_qam_tab: bool = True
+    show_ram_usage: bool = False
 
     # 5. Voice module (TBA v1.1.0)
     voice_module_enabled: bool = False
@@ -194,6 +195,7 @@ class PluginSettings:
             suppress_discord_sounds=_bool("suppress_discord_sounds"),
             notification_rate_limit_ms=_int_clamped("notification_rate_limit_ms", 250, 10000),
             dedicated_qam_tab=_bool("dedicated_qam_tab"),
+            show_ram_usage=_bool("show_ram_usage"),
             voice_module_enabled=_bool("voice_module_enabled"),
             voice_krisp_preferred=_bool("voice_krisp_preferred"),
         )

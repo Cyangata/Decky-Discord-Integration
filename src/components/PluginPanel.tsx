@@ -10,7 +10,7 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
-import { FaChevronDown, FaChevronUp, FaExclamationTriangle } from "react-icons/fa";
+import { FaChevronDown, FaChevronUp, FaDownload, FaExclamationTriangle } from "react-icons/fa";
 import type {
   FlatpakAppId,
   HeadlessBackend,
@@ -24,9 +24,11 @@ import type {
   UpdateInstallResult,
 } from "../types/plugin";
 import {
+  apiCancelDiscordFlatpakInstall,
   apiCheckForUpdates,
   apiGetSettings,
   apiGetStatus,
+  apiInstallDiscordFlatpak,
   apiInstallLatestUpdate,
   apiReconnectIpc,
   apiResetSettings,
@@ -50,11 +52,11 @@ const MODE_ORDER: LocalQuickMode[] = [
   "offline_local",
 ];
 
-const MODE_META: Record<LocalQuickMode, { color: string; label: string }> = {
-  active: { color: "#23A55A", label: "Activo" },
-  dnd_local: { color: "#F23F43", label: "No molestar" },
-  hide_game: { color: "#F0B232", label: "Ocultar juego" },
-  offline_local: { color: "#80848E", label: "Desconectado" },
+const MODE_META: Record<LocalQuickMode, { color: string; shortLabel: string }> = {
+  active: { color: "#23A55A", shortLabel: "ACTIVO" },
+  dnd_local: { color: "#F23F43", shortLabel: "NO MOLESTAR" },
+  hide_game: { color: "#F0B232", shortLabel: "OCULTAR JUEGO" },
+  offline_local: { color: "#80848E", shortLabel: "APAGAR" },
 };
 
 export const PluginPanel: FC = () => {
@@ -62,6 +64,7 @@ export const PluginPanel: FC = () => {
   const [busy, setBusy] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string>("");
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
+  const [gameArtErrorUrl, setGameArtErrorUrl] = useState<string>("");
   const [clientIdDraft, setClientIdDraft] = useState<string>("");
   const [iconBaseUrlDraft, setIconBaseUrlDraft] = useState<string>("");
   const [sgdbKeyDraft, setSgdbKeyDraft] = useState<string>("");
@@ -214,6 +217,32 @@ export const PluginPanel: FC = () => {
     }
   };
 
+  const handleInstallDiscordFlatpak = async () => {
+    setBusy(true);
+    setFeedback("");
+    try {
+      const res = await apiInstallDiscordFlatpak();
+      if (!res.ok && res.error) {
+        setFeedback(res.error);
+      }
+      await refreshStatus();
+    } catch (err) {
+      setFeedback(`No se pudo iniciar la descarga de Discord: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelDiscordInstall = async () => {
+    setBusy(true);
+    try {
+      await apiCancelDiscordFlatpakInstall();
+      await refreshStatus();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleReconnect = async () => {
     setBusy(true);
     setFeedback("");
@@ -222,11 +251,11 @@ export const PluginPanel: FC = () => {
       await refreshStatus();
       setFeedback(
         res.ok
-          ? "Conexión con Discord IPC sincronizada."
-          : "Esperando a que Discord abra el socket IPC..."
+          ? "Conexión con Discord sincronizada."
+          : "Esperando a que Discord termine de iniciar..."
       );
     } catch (err) {
-      setFeedback(`Error al reconectar IPC: ${String(err)}`);
+      setFeedback(`Error al reconectar: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -264,7 +293,7 @@ export const PluginPanel: FC = () => {
       noUpdatePressCountRef.current = 0;
       setUpdateInfo({
         ok: false,
-        current_version: status?.version || "1.2.0",
+        current_version: status?.version || "1.2.1",
         latest_version: null,
         tag_name: null,
         release_name: null,
@@ -305,7 +334,7 @@ export const PluginPanel: FC = () => {
 
   if (!status) {
     return (
-      <PanelSection title="ESTADO EN VIVO">
+      <PanelSection title="ESTADO">
         <PanelSectionRow>
           <Field label="Conectando..." description="Cargando Decky Discord Integration" />
         </PanelSectionRow>
@@ -318,6 +347,19 @@ export const PluginPanel: FC = () => {
   const currentMode = getCurrentLocalMode();
   const currentModeIdx = MODE_ORDER.indexOf(currentMode);
   const currentModeColor = MODE_META[currentMode].color;
+  const installer = discord.installer;
+  const showInstallerCard =
+    !discord.flatpak_installed || Boolean(installer && installer.active);
+
+  const gameIconUrl = presence.current_game?.icon_url || "";
+  const canShowGameArt =
+    Boolean(settings.show_game_icon && gameIconUrl && gameIconUrl !== gameArtErrorUrl);
+
+  // Only show relevant errors (never show IPC socket warning when Discord is intentionally stopped)
+  const visibleWarning =
+    feedback ||
+    discord.last_error ||
+    (discord.running && presence.last_error ? presence.last_error : "");
 
   const presenceModeOptions: Array<{ data: PresenceMode; label: string }> = [
     { data: "distro", label: `Distro automática (${system.distro_name})` },
@@ -366,8 +408,8 @@ export const PluginPanel: FC = () => {
 
   return (
     <div style={{ paddingBottom: "18px" }}>
-      {/* 1. ESTADO EN VIVO — Tarjeta integrada con estética Discord */}
-      <PanelSection title="ESTADO EN VIVO">
+      {/* 1. ESTADO — Tarjeta integrada con estética Discord */}
+      <PanelSection title="ESTADO">
         <PanelSectionRow>
           <div
             style={{
@@ -383,7 +425,7 @@ export const PluginPanel: FC = () => {
               flexDirection: "column",
             }}
           >
-            {/* Barra superior: estado de Discord + consumo RAM */}
+            {/* Barra superior: estado de Discord (+ RAM solo si está activado en Opciones avanzadas) */}
             <div
               style={{
                 display: "flex",
@@ -423,19 +465,21 @@ export const PluginPanel: FC = () => {
                     : "Detenido"}
                 </span>
               </div>
-              <span
-                style={{
-                  fontSize: "11px",
-                  color: "#B5BAC1",
-                  fontVariantNumeric: "tabular-nums",
-                  flexShrink: 0,
-                }}
-              >
-                {discord.running ? `${discord.ram_mb.toFixed(0)} MB RAM` : "0 MB RAM"}
-              </span>
+              {settings.show_ram_usage && (
+                <span
+                  style={{
+                    fontSize: "11px",
+                    color: "#B5BAC1",
+                    fontVariantNumeric: "tabular-nums",
+                    flexShrink: 0,
+                  }}
+                >
+                  {discord.running ? `${discord.ram_mb.toFixed(0)} MB RAM` : "0 MB RAM"}
+                </span>
+              )}
             </div>
 
-            {/* Cuerpo de la tarjeta: Vista previa de Rich Presence + aviso contextual */}
+            {/* Cuerpo de la tarjeta */}
             <div
               style={{
                 padding: "10px 12px",
@@ -444,6 +488,64 @@ export const PluginPanel: FC = () => {
                 gap: "8px",
               }}
             >
+              {/* Auto-instalador resiliente de Flatpak Discord cuando no está instalado */}
+              {showInstallerCard && (
+                <div
+                  style={{
+                    padding: "9px 10px",
+                    borderRadius: "8px",
+                    background: "rgba(88, 101, 242, 0.16)",
+                    border: "1px solid rgba(88, 101, 242, 0.35)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "7px",
+                      fontSize: "11.5px",
+                      fontWeight: 600,
+                      color: "#E3E7FF",
+                    }}
+                  >
+                    <FaDownload size={12} style={{ flexShrink: 0 }} />
+                    <span>
+                      {installer?.active
+                        ? "Instalando Discord (Flatpak)"
+                        : "Discord (Flatpak) no instalado"}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#C7CEFF", lineHeight: 1.35 }}>
+                    {installer?.message ||
+                      "Puedes instalar Discord automáticamente desde Flathub (con reanudación si falla la red)."}
+                  </div>
+                  {installer?.active && (
+                    <div
+                      style={{
+                        width: "100%",
+                        height: "5px",
+                        borderRadius: "3px",
+                        background: "rgba(0, 0, 0, 0.35)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.max(6, Math.min(100, installer.progress))}%`,
+                          height: "100%",
+                          background: "#5865F2",
+                          transition: "width 0.25s ease",
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Vista previa de Rich Presence con carátula real del juego + badge de plataforma */}
               {presence.enabled && (
                 <div
                   style={{
@@ -458,21 +560,74 @@ export const PluginPanel: FC = () => {
                 >
                   <div
                     style={{
-                      width: "38px",
-                      height: "38px",
-                      borderRadius: "8px",
-                      background: presence.current_game
-                        ? "rgba(88, 101, 242, 0.22)"
-                        : "rgba(255, 255, 255, 0.06)",
-                      color: "#FFFFFF",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
+                      position: "relative",
+                      width: "44px",
+                      height: "44px",
                       flexShrink: 0,
                     }}
                   >
-                    <PlatformIconBySlug slug={presence.preview.platform_icon_slug} size={24} />
+                    {canShowGameArt ? (
+                      <img
+                        src={gameIconUrl}
+                        alt={presence.current_game?.title || "Juego"}
+                        onError={() => setGameArtErrorUrl(gameIconUrl)}
+                        style={{
+                          width: "44px",
+                          height: "44px",
+                          borderRadius: "8px",
+                          objectFit: "cover",
+                          display: "block",
+                          background: "rgba(255, 255, 255, 0.06)",
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: "44px",
+                          height: "44px",
+                          borderRadius: "8px",
+                          background: presence.current_game
+                            ? "rgba(88, 101, 242, 0.22)"
+                            : "rgba(255, 255, 255, 0.06)",
+                          color: "#FFFFFF",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <PlatformIconBySlug slug={presence.preview.platform_icon_slug} size={26} />
+                      </div>
+                    )}
+
+                    {/* Badge monocromático de distro/dispositivo superpuesto en esquina inferior derecha */}
+                    {canShowGameArt &&
+                      settings.show_platform_icon &&
+                      settings.presence_mode !== "game_only" &&
+                      presence.preview.platform_icon_slug && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            right: "-4px",
+                            bottom: "-4px",
+                            width: "20px",
+                            height: "20px",
+                            borderRadius: "50%",
+                            background: "#18191C",
+                            border: "2px solid #111318",
+                            color: "#FFFFFF",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <PlatformIconBySlug
+                            slug={presence.preview.platform_icon_slug}
+                            size={12}
+                          />
+                        </div>
+                      )}
                   </div>
+
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div
                       style={{
@@ -496,7 +651,7 @@ export const PluginPanel: FC = () => {
                         ? "Vista previa (inicia un juego para reportarlo)"
                         : presence.ipc_connected
                           ? "Reportando juego actual en Discord"
-                          : "Juego detectado (esperando conexión IPC)"}
+                          : "Juego detectado (esperando conexión con Discord)"}
                     </div>
                   </div>
                 </div>
@@ -538,7 +693,7 @@ export const PluginPanel: FC = () => {
                 </div>
               ) : null}
 
-              {(feedback || presence.last_error || discord.last_error) && (
+              {visibleWarning && (
                 <div
                   style={{
                     fontSize: "11px",
@@ -547,15 +702,35 @@ export const PluginPanel: FC = () => {
                     lineHeight: 1.3,
                   }}
                 >
-                  {feedback || presence.last_error || discord.last_error}
+                  {visibleWarning}
                 </div>
               )}
             </div>
           </div>
         </PanelSectionRow>
+
+        {showInstallerCard && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={busy}
+              onClick={() =>
+                void (installer?.active
+                  ? handleCancelDiscordInstall()
+                  : handleInstallDiscordFlatpak())
+              }
+            >
+              {installer?.active
+                ? "Pausar descarga de Discord"
+                : installer?.state === "cancelled" || installer?.state === "error"
+                  ? "Reanudar instalación de Discord (Flatpak)"
+                  : "Instalar Discord (Flatpak) automáticamente"}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
-      {/* 2. ESTADO — Slider táctil de 4 posiciones locales */}
+      {/* 2. CONTROL LOCAL — Slider con márgenes respetados */}
       <PanelSection>
         <PanelSectionRow>
           <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -578,39 +753,66 @@ export const PluginPanel: FC = () => {
                   color: "#E3E5E8",
                 }}
               >
-                ESTADO
+                MODO LOCAL
               </span>
             </div>
             <div style={{ fontSize: "11px", color: "#949BA4", lineHeight: 1.35 }}>
-              Este ajuste ocultará el juego actual, pausará avisos o desactivará Discord en esta
-              máquina, pero no modifica los ajustes de estado de tu cuenta.
+              Oculta el juego actual, pausa avisos o detiene Discord en esta máquina sin modificar
+              el estado global de tu cuenta.
             </div>
           </div>
         </PanelSectionRow>
 
         <PanelSectionRow>
-          <SliderField
-            value={currentModeIdx >= 0 ? currentModeIdx : 0}
-            min={0}
-            max={3}
-            step={1}
-            notchCount={4}
-            notchTicksVisible={true}
-            notchLabels={[
-              { notchIndex: 0, label: "ACTIVO", value: 0 },
-              { notchIndex: 1, label: "NO MOLESTAR", value: 1 },
-              { notchIndex: 2, label: "OCULTAR JUEGO", value: 2 },
-              { notchIndex: 3, label: "DESCONECTAR", value: 3 },
-            ]}
-            disabled={busy}
-            onChange={(val) => {
-              const idx = Math.max(0, Math.min(3, Math.round(val)));
-              const nextMode = MODE_ORDER[idx];
-              if (nextMode && nextMode !== currentMode) {
-                void applyLocalQuickMode(nextMode);
-              }
-            }}
-          />
+          <div style={{ width: "100%", boxSizing: "border-box", padding: "0 8px" }}>
+            <SliderField
+              value={currentModeIdx >= 0 ? currentModeIdx : 0}
+              min={0}
+              max={3}
+              step={1}
+              notchCount={4}
+              notchTicksVisible={true}
+              disabled={busy}
+              onChange={(val) => {
+                const idx = Math.max(0, Math.min(3, Math.round(val)));
+                const nextMode = MODE_ORDER[idx];
+                if (nextMode && nextMode !== currentMode) {
+                  void applyLocalQuickMode(nextMode);
+                }
+              }}
+            />
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                gap: "4px",
+                marginTop: "-4px",
+                padding: "0 2px",
+                boxSizing: "border-box",
+                width: "100%",
+              }}
+            >
+              {MODE_ORDER.map((modeKey, idx) => {
+                const isSelected = idx === currentModeIdx;
+                return (
+                  <div
+                    key={modeKey}
+                    style={{
+                      textAlign: idx === 0 ? "left" : idx === 3 ? "right" : "center",
+                      fontSize: "9.5px",
+                      fontWeight: isSelected ? 700 : 500,
+                      color: isSelected ? "#FFFFFF" : "#8E9297",
+                      lineHeight: 1.2,
+                      letterSpacing: "0.02em",
+                      overflowWrap: "break-word",
+                    }}
+                  >
+                    {MODE_META[modeKey].shortLabel}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </PanelSectionRow>
 
         <PanelSectionRow>
@@ -632,7 +834,7 @@ export const PluginPanel: FC = () => {
         </PanelSectionRow>
       </PanelSection>
 
-      {/* Opciones avanzadas plegables (todas las funciones intactas) */}
+      {/* Opciones avanzadas plegables */}
       {showAdvanced && (
         <>
           <PanelSection title="DISCORD EN SEGUNDO PLANO">
@@ -677,6 +879,16 @@ export const PluginPanel: FC = () => {
                     checked={settings.auto_start_discord}
                     disabled={busy}
                     onChange={(val) => void patchSettings({ auto_start_discord: val })}
+                  />
+                </PanelSectionRow>
+
+                <PanelSectionRow>
+                  <ToggleField
+                    label="Mostrar consumo de RAM"
+                    description="Muestra el uso de memoria de Discord en la tarjeta superior."
+                    checked={settings.show_ram_usage}
+                    disabled={busy}
+                    onChange={(val) => void patchSettings({ show_ram_usage: val })}
                   />
                 </PanelSectionRow>
 
@@ -1021,7 +1233,7 @@ export const PluginPanel: FC = () => {
         </>
       )}
 
-      {/* 3. ACTUALIZACIONES Y SISTEMA — Pie limpio al estilo del diseño */}
+      {/* 3. ACTUALIZACIONES Y SISTEMA */}
       <PanelSection title="ACTUALIZACIONES Y SISTEMA">
         <PanelSectionRow>
           <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "4px" }}>

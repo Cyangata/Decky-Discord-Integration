@@ -4,6 +4,36 @@ interface IconProps extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
+/**
+ * Original minimalist monochrome gamepad emblem for Decky Discord Integration.
+ * Transparent background (`currentColor` fill with clean evenodd cutouts) so it
+ * adapts seamlessly to SteamOS stock UI, QAM headers, and CSS Loader themes.
+ */
+export const ProjectGamepadIcon: FC<IconProps> = ({ size = 24, ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      fill="currentColor"
+      d={
+        "M158 118 C120 118 92 146 80 186 L54 282 C42 326 60 368 96 382 " +
+        "C124 392 152 380 174 352 L198 320 C206 310 218 304 232 304 H280 " +
+        "C294 304 306 310 314 320 L338 352 C360 380 388 392 416 382 " +
+        "C452 368 470 326 458 282 L432 186 C420 146 392 118 354 118 " +
+        "C328 118 308 130 286 136 H226 C204 130 184 118 158 118 Z " +
+        // Left D-pad cutout
+        "M152 184 H176 V218 H210 V242 H176 V276 H152 V242 H118 V218 H152 V184 Z " +
+        // Two small center indicator dots
+        "M232 178 A11 11 0 1 0 232 200 A11 11 0 1 0 232 178 Z " +
+        "M280 178 A11 11 0 1 0 280 200 A11 11 0 1 0 280 178 Z " +
+        // Right action buttons (two diagonal circles)
+        "M374 182 A23 23 0 1 0 374 228 A23 23 0 1 0 374 182 Z " +
+        "M328 232 A23 23 0 1 0 328 278 A23 23 0 1 0 328 232 Z"
+      }
+    />
+  </svg>
+);
+
 export const DiscordMarkIcon: FC<IconProps> = ({ size = 20, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
     <path

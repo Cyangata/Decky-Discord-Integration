@@ -148,26 +148,124 @@ class TestTLSAndUpdater(unittest.TestCase):
             (target / "main.py").write_text("OLD = True\n", encoding="utf-8")
             (target / "dist" / "index.js").write_text("old", encoding="utf-8")
 
-            # Simulate Decky non-root layout where plugin.json is read-only
+            # Simulate Decky non-root layout where plugin.json AND top-level plugin
+            # directory are root-owned/read-only (0555) while runtime files are user-writable
             os.chmod(target / "plugin.json", 0o444)
+            os.chmod(target, 0o555)
 
             try:
                 zip_bytes = _make_valid_update_zip(
-                    version="1.0.1", main_py="UPDATED = True\n"
+                    version="1.2.1",
+                    main_py="UPDATED = True\n",
+                    extra_entries=[
+                        ("decky-discord-integration/SECURITY.md", b"# Security\n", 0o100644)
+                    ],
                 )
                 staged_root, new_ver = validate_and_extract_update_zip(
                     zip_bytes, tmp_path / "staging"
                 )
-                self.assertEqual(new_ver, "1.0.1")
+                self.assertEqual(new_ver, "1.2.1")
 
                 installed = install_staged_update(staged_root, target)
                 self.assertIn("main.py", installed)
                 self.assertIn("dist/index.js", installed)
                 self.assertEqual((target / "main.py").read_text(encoding="utf-8"), "UPDATED = True\n")
                 pkg = json.loads((target / "package.json").read_text(encoding="utf-8"))
-                self.assertEqual(pkg["version"], "1.0.1")
+                self.assertEqual(pkg["version"], "1.2.1")
             finally:
+                os.chmod(target, 0o755)
                 os.chmod(target / "plugin.json", 0o644)
+
+    def test_atomic_rollback_restores_previous_files_on_mid_update_failure(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            target = tmp_path / "decky-discord-integration"
+            (target / "dist").mkdir(parents=True)
+            (target / "py_modules" / "ddi").mkdir(parents=True)
+            (target / "plugin.json").write_text(
+                json.dumps({"name": PLUGIN_NAME, "api_version": 1, "flags": []}),
+                encoding="utf-8",
+            )
+            (target / "package.json").write_text(
+                json.dumps({"name": "decky-discord-integration", "version": "1.2.0"}),
+                encoding="utf-8",
+            )
+            (target / "main.py").write_text("ORIGINAL_MAIN = True\n", encoding="utf-8")
+            (target / "dist" / "index.js").write_text("ORIGINAL_JS", encoding="utf-8")
+
+            zip_bytes = _make_valid_update_zip(version="1.2.1", main_py="NEW_MAIN = True\n")
+            staged_root, _ = validate_and_extract_update_zip(zip_bytes, tmp_path / "staging")
+
+            from ddi import updater as upd_mod
+            real_write = upd_mod._write_file_safely
+            calls = {"count": 0}
+
+            def _failing_write(dest: Path, data: bytes) -> None:
+                calls["count"] += 1
+                if dest.name == "main.py":
+                    raise OSError("Simulated disk full mid-update")
+                real_write(dest, data)
+
+            with patch.object(upd_mod, "_write_file_safely", side_effect=_failing_write):
+                with self.assertRaises(OSError):
+                    install_staged_update(staged_root, target)
+
+            # Verify earlier overwritten dist/index.js was atomically rolled back!
+            self.assertEqual((target / "dist" / "index.js").read_text(encoding="utf-8"), "ORIGINAL_JS")
+            self.assertEqual((target / "main.py").read_text(encoding="utf-8"), "ORIGINAL_MAIN = True\n")
+
+
+class TestFlatpakInstaller(unittest.IsolatedAsyncioTestCase):
+    def test_progress_and_corruption_parsers(self) -> None:
+        from ddi.flatpak_installer import output_indicates_corruption, parse_flatpak_progress
+
+        self.assertEqual(parse_flatpak_progress("Downloading... 42%"), 42)
+        self.assertEqual(parse_flatpak_progress("10% ... 85%"), 85)
+        self.assertIsNone(parse_flatpak_progress("Resolving dependencies"))
+        self.assertTrue(output_indicates_corruption("error: Corrupted object checksum mismatch"))
+        self.assertFalse(output_indicates_corruption("Network unreachable"))
+
+    async def test_resilient_installer_repairs_corruption_and_retries_until_success(self) -> None:
+        from ddi.flatpak_installer import FlatpakDiscordInstaller
+
+        state = {"installed": False, "attempts": 0, "repaired": False}
+
+        async def _is_installed() -> bool:
+            return state["installed"]
+
+        installer = FlatpakDiscordInstaller(
+            is_installed_fn=_is_installed,
+            which_fn=lambda name: f"/usr/bin/{name}",
+        )
+
+        async def _fake_simple(*cmd: str, **_kw):
+            if "repair" in cmd:
+                state["repaired"] = True
+            return (0, "ok")
+
+        async def _fake_install_once(*_a, **_kw):
+            state["attempts"] += 1
+            if state["attempts"] == 1:
+                return (1, "error: checksum mismatch corrupted ostree object")
+            state["installed"] = True
+            return (0, "100% Installation complete.")
+
+        installer._run_simple = _fake_simple  # type: ignore
+        installer._run_install_once = _fake_install_once  # type: ignore
+
+        from unittest.mock import patch
+        with patch("asyncio.sleep", return_value=None):
+            res = await installer.start(max_attempts=3)
+            self.assertTrue(res["ok"])
+            assert installer._task is not None
+            await installer._task
+
+        self.assertTrue(state["repaired"])
+        self.assertEqual(state["attempts"], 2)
+        self.assertEqual(installer.get_status()["state"], "installed")
+        self.assertEqual(installer.get_status()["progress"], 100)
 
 
 if __name__ == "__main__":

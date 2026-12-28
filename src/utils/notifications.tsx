@@ -1,8 +1,8 @@
 import { toaster } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { FaDiscord, FaPhoneAlt } from "react-icons/fa";
+import { ProjectGamepadIcon } from "../components/MonochromeIcons";
 import type { DiscordNotificationPayload } from "../types/plugin";
-import { PROJECT_ICON_DATA_URI } from "./projectIconDataUri";
 
 export const GALAXIAGATA_STEAM_URL = "https://steamcommunity.com/id/galaxiagata/";
 
@@ -40,11 +40,9 @@ const DDI_TOAST_CSS = `
   align-items: center !important;
   justify-content: center !important;
 }
-.DeckyGamepadUIPopupToast.ddi-steam-toast > div:first-child > *,
-.DeckyGamepadUIPopupToast.ddi-steam-toast > div:first-child > img {
+.DeckyGamepadUIPopupToast.ddi-steam-toast > div:first-child > * {
   width: 100% !important;
   height: 100% !important;
-  object-fit: cover !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -59,11 +57,28 @@ const DDI_TOAST_CSS = `
   padding: 0 !important;
   border-radius: 6px !important;
 }
-.DeckyGamepadUIQAMToast.ddi-steam-toast > div > div:first-child > *,
-.DeckyGamepadUIQAMToast.ddi-steam-toast > div > div:first-child > img {
+.DeckyGamepadUIQAMToast.ddi-steam-toast > div > div:first-child > * {
   width: 100% !important;
   height: 100% !important;
-  object-fit: cover !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+/* Easter egg toast: clean transparent monochrome gamepad icon with balanced margins */
+.DeckyGamepadUIPopupToast.ddi-easter-toast {
+  overflow: hidden !important;
+}
+.DeckyGamepadUIPopupToast.ddi-easter-toast > div:first-child {
+  background: transparent !important;
+  padding: 0 4px 0 12px !important;
+  margin: 0 !important;
+  flex-shrink: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.DeckyGamepadUIQAMToast.ddi-easter-toast > div > div:first-child {
+  background: transparent !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -151,7 +166,6 @@ export function openGalaxiaGataSteamProfile(): void {
       candidates.push(focusedWin);
     }
 
-    // 1. Prefer Steam's native integrated Steam Community view
     for (const candidate of candidates) {
       if (typeof candidate?.NavigateToSteamWeb === "function") {
         candidate.SteamClient?.Window?.BringToFront?.();
@@ -160,7 +174,6 @@ export function openGalaxiaGataSteamProfile(): void {
       }
     }
 
-    // 2. Next prefer Steam's integrated CEF browser tab
     for (const candidate of candidates) {
       if (typeof candidate?.Navigator?.ExternalWeb === "function") {
         candidate.SteamClient?.Window?.BringToFront?.();
@@ -169,7 +182,6 @@ export function openGalaxiaGataSteamProfile(): void {
       }
     }
 
-    // 3. Standard Decky Navigation helpers
     if (typeof Navigation?.NavigateToSteamWeb === "function") {
       Navigation.NavigateToSteamWeb(GALAXIAGATA_STEAM_URL);
       return;
@@ -238,7 +250,8 @@ export function showSilentDiscordToast(payload: DiscordNotificationPayload): voi
 
 /**
  * Easter egg toast displayed after pressing "Actualizar" 3 consecutive times
- * when already on the latest version.
+ * when already on the latest version. Uses the monochrome project gamepad glyph
+ * without a background box so it blends cleanly into stock SteamOS and CSS Loader themes.
  */
 export function showEasterEggToast(): void {
   try {
@@ -246,26 +259,29 @@ export function showEasterEggToast(): void {
     toaster.toast({
       title: "Decky Discord Integration",
       body: "Hecho por GalaxiaGata ❤︎.",
-      className: "ddi-steam-toast",
+      className: "ddi-easter-toast",
       duration: 6000,
       playSound: false,
       showToast: true,
       logo: (
-        <img
-          src={PROJECT_ICON_DATA_URI}
-          alt="Decky Discord Integration"
+        <div
           ref={(el) => {
             if (el?.ownerDocument) {
               injectDdiToastCss(el.ownerDocument);
             }
           }}
           style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            display: "block",
+            width: "40px",
+            height: "40px",
+            color: "#FFFFFF",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "transparent",
           }}
-        />
+        >
+          <ProjectGamepadIcon size={36} />
+        </div>
       ),
       onClick: () => openGalaxiaGataSteamProfile(),
     });

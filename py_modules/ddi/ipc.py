@@ -207,7 +207,6 @@ class DiscordIPCClient:
             )
             if not sockets:
                 self._last_error = (
-                    "No se encontró el socket IPC de Discord (discord-ipc-0). "
                     "Asegúrate de haber iniciado sesión en Discord en Modo Escritorio "
                     "y espera unos segundos tras abrirlo."
                 )

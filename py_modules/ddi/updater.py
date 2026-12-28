@@ -327,14 +327,20 @@ def _write_file_safely(dest_path: Path, data: bytes) -> None:
             os.fsync(fp.fileno())
 
 
+NON_RUNTIME_ROOT_DOCS = frozenset({"SECURITY.md", "README.md", "LICENSE", "CHANGELOG.md"})
+
+
 def install_staged_update(
     staged_plugin_dir: Path,
     target_plugin_dir: Path,
     logger: Optional[logging.Logger] = None,
 ) -> List[str]:
     """
-    Install validated files from `staged_plugin_dir` into `target_plugin_dir`.
-    Never touches DECKY_PLUGIN_SETTINGS_DIR or follows symlinks inside target.
+    Transactionally install validated files from `staged_plugin_dir` into
+    `target_plugin_dir` with automatic rollback on any write failure.
+    Compatible with Decky Loader non-root plugins (where the top-level plugin
+    directory and `plugin.json` are root-owned while runtime files/subdirs are
+    user-owned). Never touches DECKY_PLUGIN_SETTINGS_DIR or follows symlinks.
     """
     log = logger or logging.getLogger("ddi.updater")
     if (
@@ -353,50 +359,85 @@ def install_staged_update(
 
     target_root = target_plugin_dir.resolve()
     installed_files: List[str] = []
+    rollback_originals: List[Tuple[Path, bytes]] = []
+    rollback_created: List[Path] = []
 
-    for src_path in sorted(staged_plugin_dir.rglob("*")):
-        rel = src_path.relative_to(staged_plugin_dir)
-        dest_path = (target_root / rel).resolve()
-        if target_root not in dest_path.parents:
-            raise ValueError(f"Rechazado escribir fuera del directorio del plugin: {rel}")
+    try:
+        for src_path in sorted(staged_plugin_dir.rglob("*")):
+            rel = src_path.relative_to(staged_plugin_dir)
+            dest_path = (target_root / rel).resolve()
+            if target_root not in dest_path.parents:
+                raise ValueError(f"Rechazado escribir fuera del directorio del plugin: {rel}")
 
-        if src_path.is_dir():
+            if src_path.is_dir():
+                if dest_path.is_symlink():
+                    raise ValueError(f"Rechazado seguir directorio symlink: {dest_path}")
+                dest_path.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.chmod(dest_path, 0o755)
+                except PermissionError:
+                    pass
+                continue
+
             if dest_path.is_symlink():
-                raise ValueError(f"Rechazado seguir directorio symlink: {dest_path}")
-            dest_path.mkdir(parents=True, exist_ok=True)
+                raise ValueError(f"Rechazado sobrescribir symlink: {dest_path}")
+
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            data = src_path.read_bytes()
+            existed_before = dest_path.is_file()
+            prev_bytes = dest_path.read_bytes() if existed_before else None
+
             try:
-                os.chmod(dest_path, 0o755)
+                _write_file_safely(dest_path, data)
+                if existed_before and prev_bytes is not None:
+                    rollback_originals.append((dest_path, prev_bytes))
+                else:
+                    rollback_created.append(dest_path)
+                installed_files.append(rel.as_posix())
             except PermissionError:
-                pass
-            continue
-
-        if dest_path.is_symlink():
-            raise ValueError(f"Rechazado sobrescribir symlink: {dest_path}")
-
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        data = src_path.read_bytes()
-        try:
-            _write_file_safely(dest_path, data)
-            installed_files.append(rel.as_posix())
-        except PermissionError:
-            # Decky Loader installs plugin.json owned by root for non-root plugins;
-            # Decky reads the version from package.json (user-owned), so if plugin.json
-            # did not change name/api_version/flags we can safely skip overwriting it.
-            if rel.as_posix() == "plugin.json":
-                new_meta = json.loads(data.decode("utf-8"))
+                rel_posix = rel.as_posix()
+                # Decky Loader installs plugin.json and the top-level plugin folder owned
+                # by root for non-root plugins; Decky reads the version from package.json.
+                if rel_posix == "plugin.json":
+                    new_meta = json.loads(data.decode("utf-8"))
+                    if (
+                        new_meta.get("name") == existing_meta.get("name")
+                        and new_meta.get("api_version") == existing_meta.get("api_version")
+                        and new_meta.get("flags") == existing_meta.get("flags")
+                    ):
+                        log.info(
+                            "plugin.json is root-owned with unchanged manifest; skipped cleanly"
+                        )
+                        continue
+                    raise PermissionError(
+                        "Esta actualización cambia permisos en plugin.json; instálala desde el ZIP en Decky."
+                    )
+                # Non-runtime root documentation files (e.g. newly added SECURITY.md)
+                # cannot be created inside a root-owned top-level plugin folder; skip cleanly.
                 if (
-                    new_meta.get("name") == existing_meta.get("name")
-                    and new_meta.get("api_version") == existing_meta.get("api_version")
-                    and new_meta.get("flags") == existing_meta.get("flags")
+                    dest_path.parent == target_root
+                    and rel_posix in NON_RUNTIME_ROOT_DOCS
                 ):
                     log.info(
-                        "plugin.json is root-owned with unchanged manifest; skipped cleanly"
+                        "Skipping root-level doc %s inside root-owned plugin directory",
+                        rel_posix,
                     )
                     continue
-                raise PermissionError(
-                    "Esta actualización cambia permisos en plugin.json; instálala desde el ZIP en Decky."
-                )
-            raise
+                raise
+    except Exception:
+        # Atomic rollback: restore previous files and clean up newly created files
+        for created_path in reversed(rollback_created):
+            try:
+                if created_path.is_file() and not created_path.is_symlink():
+                    created_path.unlink()
+            except OSError:
+                pass
+        for orig_path, orig_bytes in reversed(rollback_originals):
+            try:
+                _write_file_safely(orig_path, orig_bytes)
+            except Exception:
+                pass
+        raise
 
     return installed_files
 

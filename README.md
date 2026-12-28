@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.2.0-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.2.1-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -61,7 +61,7 @@ flowchart LR
 
 ---
 
-## Features (v1.2.0)
+## Features (v1.2.1)
 
 ### 1. Headless Background Discord
 - Automatically detects Flatpak Discord installed via **Discover** (SteamOS) or **Bazaar** (Bazzite).
@@ -140,6 +140,11 @@ Because the plugin relies only on external OS interfaces (**Gamescope headless**
 ---
 
 ## Changelog
+
+### v1.2.1
+- Fixed non-root self-updater `[Errno 13] Permission denied` when a release adds new root-level documentation files (such as `SECURITY.md`) inside Decky Loader's root-owned plugin folder, and added full transactional rollback on write failures.
+- Added a resilient Flatpak Discord auto-installer (`py_modules/ddi/flatpak_installer.py`) that automatically installs `com.discordapp.Discord` from Flathub (`--user`) if missing, resumes interrupted/slow OSTree downloads recursively, and runs `flatpak repair --user` if corruption is detected.
+- Polished QAM UI margins, header (`Discord Integration` with monochrome project gamepad icon), live game cover art + platform badge overlay in the preview card, optional RAM display toggle (disabled by default in Advanced Options), and clean monochrome transparent gamepad icon for the easter egg toast.
 
 ### v1.2.0
 - Redesigned the QAM interface with a Discord-integrated live status card (`ESTADO EN VIVO`), 4-position local status slider (`ACTIVO`, `NO MOLESTAR`, `OCULTAR JUEGO`, `DESCONECTAR`), collapsible advanced options drawer, and clean updater footer.

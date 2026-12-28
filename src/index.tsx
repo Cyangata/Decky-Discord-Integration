@@ -1,6 +1,7 @@
 import { addEventListener, definePlugin, removeEventListener } from "@decky/api";
 import { staticClasses } from "@decky/ui";
 import { FaDiscord } from "react-icons/fa";
+import { ProjectGamepadIcon } from "./components/MonochromeIcons";
 import { PluginPanel } from "./components/PluginPanel";
 import type { DiscordNotificationPayload, PluginStatus } from "./types/plugin";
 import { apiGetSettings } from "./utils/api";
@@ -22,7 +23,7 @@ export default definePlugin(() => {
   );
 
   const qamTab = createDedicatedQamTabController({
-    title: "Discord",
+    title: "Discord Integration",
     icon: <FaDiscord size={20} />,
     content: <PluginPanel />,
   });
@@ -51,14 +52,25 @@ export default definePlugin(() => {
     titleView: (
       <div
         className={staticClasses.Title}
-        style={{ display: "flex", alignItems: "center", gap: "8px" }}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          fontSize: "17px",
+          lineHeight: 1.2,
+          padding: 0,
+          margin: 0,
+        }}
       >
-        <FaDiscord size={20} />
+        <ProjectGamepadIcon size={24} style={{ flexShrink: 0 }} />
         <span>Discord Integration</span>
       </div>
     ),
     content: <PluginPanel />,
-    icon: <FaDiscord size={20} />,
+    icon: <ProjectGamepadIcon size={20} />,
     onDismount() {
       dismounted = true;
       stopTracker();
