@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import hashlib
 import io
 import json
 import logging
@@ -47,6 +48,9 @@ GITHUB_REPO = "Decky-Discord-Integration"
 GITHUB_LATEST_RELEASE_URL = (
     f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 )
+GITHUB_RELEASES_LIST_URL = (
+    f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=10"
+)
 GITHUB_DOWNLOAD_PREFIX = (
     f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/"
 )
@@ -67,8 +71,13 @@ MAX_UPDATE_ZIP_BYTES = 15 * 1024 * 1024       # 15 MB compressed
 MAX_UPDATE_UNCOMPRESSED_BYTES = 35 * 1024 * 1024  # 35 MB uncompressed
 MAX_UPDATE_ZIP_ENTRIES = 250
 
-_RE_SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
-_RE_SEMVER_EMBEDDED = re.compile(r"(?<![0-9A-Za-z])v?(\d+)\.(\d+)\.(\d+)(?![0-9A-Za-z])")
+_RE_SEMVER = re.compile(
+    r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
+)
+_RE_SEMVER_EMBEDDED = re.compile(
+    r"(?<![0-9A-Za-z])v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?![0-9A-Za-z])"
+)
+_RE_SHA256_HEX = re.compile(r"\b([0-9a-fA-F]{64})\b")
 _RE_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -78,37 +87,84 @@ def sanitize_update_text(text: Any, max_len: int = 200) -> str:
     return _RE_CONTROL_CHARS.sub(" ", text).strip()[:max_len]
 
 
-def parse_semver(version: Any) -> Optional[Tuple[int, int, int]]:
+def _parse_prerelease_identifiers(pre: Optional[str]) -> Tuple[Tuple[int, Any], ...]:
+    """Encode SemVer 2.0.0 pre-release identifiers so numeric < alphanumeric."""
+    if not pre:
+        return ()
+    parts: List[Tuple[int, Any]] = []
+    for token in pre.split("."):
+        if token.isdigit():
+            parts.append((0, int(token)))
+        else:
+            parts.append((1, token.lower()))
+    return tuple(parts)
+
+
+def parse_semver_key(
+    version: Any,
+) -> Optional[Tuple[int, int, int, int, Tuple[Tuple[int, Any], ...]]]:
+    """
+    Parse full SemVer 2.0.0 comparison key where pre-releases sort strictly below
+    their corresponding stable release (e.g. 1.2.1 < 1.3.0-rc.1 < 1.3.0-rc.2 < 1.3.0).
+    """
     if not isinstance(version, str):
         return None
     m = _RE_SEMVER.match(version.strip())
     if not m:
         return None
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    pre = m.group(4)
+    return (
+        int(m.group(1)),
+        int(m.group(2)),
+        int(m.group(3)),
+        0 if pre else 1,
+        _parse_prerelease_identifiers(pre),
+    )
+
+
+def normalize_semver(text: Any) -> Optional[str]:
+    """Normalize a SemVer tag/title into canonical `X.Y.Z` or `X.Y.Z-pre` form."""
+    if not isinstance(text, str):
+        return None
+    s = text.strip()
+    m = _RE_SEMVER.match(s) or _RE_SEMVER_EMBEDDED.search(s)
+    if not m:
+        return None
+    base = f"{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
+    pre = m.group(4)
+    return f"{base}-{pre}" if pre else base
+
+
+def parse_semver(version: Any) -> Optional[Tuple[int, int, int]]:
+    key = parse_semver_key(version)
+    if key is None:
+        return None
+    return (key[0], key[1], key[2])
 
 
 def extract_semver(text: Any) -> Optional[Tuple[int, int, int]]:
     """
-    Extract a semantic version tuple from either a pure SemVer tag ('v1.1.0')
+    Extract a (major, minor, patch) tuple from either a pure SemVer tag ('v1.1.0')
     or a release title/filename ('Decky Discord Integration v1.1.0').
     """
-    exact = parse_semver(text)
-    if exact is not None:
-        return exact
-    if not isinstance(text, str):
+    norm = normalize_semver(text)
+    if norm is None:
         return None
-    m = _RE_SEMVER_EMBEDDED.search(text.strip())
-    if not m:
-        return None
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return parse_semver(norm)
 
 
 def is_newer_version(latest: str, current: str) -> bool:
-    v_latest = parse_semver(latest)
-    v_current = parse_semver(current)
+    v_latest = parse_semver_key(latest)
+    v_current = parse_semver_key(current)
     if v_latest is None or v_current is None:
         return False
     return v_latest > v_current
+
+
+def parse_sha256_text(text: str) -> Optional[str]:
+    """Extract a lowercase 64-char SHA-256 hex digest from a `.sha256` checksum file."""
+    m = _RE_SHA256_HEX.search(text or "")
+    return m.group(1).lower() if m else None
 
 
 def validate_https_url(url: str, allowed_hosts: Iterable[str]) -> str:
@@ -457,19 +513,9 @@ class PluginUpdater:
         self._lock = asyncio.Lock()
         self._latest_cache: Optional[Dict[str, Any]] = None
 
-    def _fetch_latest_release_sync(self) -> Dict[str, Any]:
-        raw_bytes = https_get_bytes(
-            GITHUB_LATEST_RELEASE_URL,
-            allowed_hosts=ALLOWED_API_HOSTS,
-            max_bytes=MAX_API_RESPONSE_BYTES,
-            timeout=15.0,
-            accept="application/vnd.github+json",
-        )
-        data = json.loads(raw_bytes.decode("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("Respuesta inesperada de la API de GitHub")
-        if data.get("draft") or data.get("prerelease"):
-            raise ValueError("El último release en GitHub no es estable")
+    def _parse_release_entry(self, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not isinstance(data, dict) or data.get("draft"):
+            return None
 
         tag = sanitize_update_text(str(data.get("tag_name", "")), 64)
         release_name = sanitize_update_text(str(data.get("name") or tag), 128)
@@ -477,32 +523,30 @@ class PluginUpdater:
         download_url = ""
         asset_name = ""
         asset_size = 0
+        sha256_url = ""
         for asset in assets:
             if not isinstance(asset, dict):
                 continue
             name = str(asset.get("name", ""))
             url = str(asset.get("browser_download_url", ""))
-            if name.lower().endswith(".zip") and url.startswith(GITHUB_DOWNLOAD_PREFIX):
+            if not url.startswith(GITHUB_DOWNLOAD_PREFIX):
+                continue
+            if not download_url and name.lower().endswith(".zip"):
                 validate_https_url(url, ALLOWED_DOWNLOAD_HOSTS)
                 download_url = url
                 asset_name = sanitize_update_text(name, 128)
                 asset_size = int(asset.get("size") or 0)
-                break
+            elif not sha256_url and name.lower().endswith(".sha256"):
+                validate_https_url(url, ALLOWED_DOWNLOAD_HOSTS)
+                sha256_url = url
 
-        parsed_ver = (
-            parse_semver(tag)
-            or extract_semver(release_name)
-            or extract_semver(asset_name)
+        normalized_ver = (
+            normalize_semver(tag)
+            or normalize_semver(release_name)
+            or normalize_semver(asset_name)
         )
-        if parsed_ver is None:
-            raise ValueError(
-                f"No se encontró versión SemVer (ej. v1.1.0) en el tag {tag!r} ni en el título {release_name!r}"
-            )
-
-        if not download_url:
-            raise ValueError("No se encontró un archivo .zip válido en el último release de GitHub")
-
-        normalized_ver = f"{parsed_ver[0]}.{parsed_ver[1]}.{parsed_ver[2]}"
+        if normalized_ver is None or not download_url:
+            return None
 
         return {
             "ok": True,
@@ -510,17 +554,68 @@ class PluginUpdater:
             "latest_version": normalized_ver,
             "tag_name": tag,
             "release_name": release_name,
+            "prerelease": bool(data.get("prerelease")),
             "release_url": f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tag/{tag}",
             "download_url": download_url,
+            "sha256_url": sha256_url or None,
             "asset_name": asset_name,
             "asset_size": asset_size,
             "update_available": is_newer_version(normalized_ver, self._current_version),
             "error": None,
         }
 
-    async def check_for_updates(self) -> Dict[str, Any]:
+    def _fetch_latest_release_sync(self, include_prereleases: bool = False) -> Dict[str, Any]:
+        if not include_prereleases:
+            raw_bytes = https_get_bytes(
+                GITHUB_LATEST_RELEASE_URL,
+                allowed_hosts=ALLOWED_API_HOSTS,
+                max_bytes=MAX_API_RESPONSE_BYTES,
+                timeout=15.0,
+                accept="application/vnd.github+json",
+            )
+            data = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Respuesta inesperada de la API de GitHub")
+            if data.get("draft") or data.get("prerelease"):
+                raise ValueError("El último release en GitHub no es estable")
+            parsed = self._parse_release_entry(data)
+            if parsed is None:
+                raise ValueError(
+                    "No se encontró un release con versión SemVer y archivo .zip válido en GitHub"
+                )
+            return parsed
+
+        # Pre-release channel enabled: pick the highest SemVer non-draft release
+        raw_bytes = https_get_bytes(
+            GITHUB_RELEASES_LIST_URL,
+            allowed_hosts=ALLOWED_API_HOSTS,
+            max_bytes=MAX_API_RESPONSE_BYTES,
+            timeout=15.0,
+            accept="application/vnd.github+json",
+        )
+        items = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(items, list):
+            raise ValueError("Respuesta inesperada de la API de GitHub")
+
+        candidates: List[Dict[str, Any]] = []
+        for entry in items:
+            parsed = self._parse_release_entry(entry)
+            if parsed is not None:
+                candidates.append(parsed)
+        if not candidates:
+            raise ValueError("No se encontraron releases instalables en GitHub")
+
+        candidates.sort(
+            key=lambda item: parse_semver_key(item["latest_version"]) or (0, 0, 0, 0, ()),
+            reverse=True,
+        )
+        return candidates[0]
+
+    async def check_for_updates(self, include_prereleases: bool = False) -> Dict[str, Any]:
         try:
-            info = await asyncio.to_thread(self._fetch_latest_release_sync)
+            info = await asyncio.to_thread(
+                self._fetch_latest_release_sync, bool(include_prereleases)
+            )
             self._latest_cache = info
             return dict(info)
         except urllib.error.HTTPError as exc:
@@ -540,8 +635,10 @@ class PluginUpdater:
             "latest_version": None,
             "tag_name": None,
             "release_name": None,
+            "prerelease": False,
             "release_url": f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases",
             "download_url": None,
+            "sha256_url": None,
             "asset_name": None,
             "asset_size": 0,
             "update_available": False,
@@ -549,7 +646,10 @@ class PluginUpdater:
         }
 
     def _download_and_install_sync(
-        self, download_url: str, expected_version: str
+        self,
+        download_url: str,
+        expected_version: str,
+        sha256_url: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not download_url.startswith(GITHUB_DOWNLOAD_PREFIX):
             raise ValueError("La URL de descarga no corresponde al repositorio oficial")
@@ -563,13 +663,30 @@ class PluginUpdater:
             accept="application/octet-stream",
         )
 
+        # Verify SHA-256 digest when the release includes a `.sha256` checksum asset
+        if sha256_url and sha256_url.startswith(GITHUB_DOWNLOAD_PREFIX):
+            sha_bytes = https_get_bytes(
+                sha256_url,
+                allowed_hosts=ALLOWED_DOWNLOAD_HOSTS,
+                max_bytes=4096,
+                timeout=15.0,
+                accept="text/plain",
+            )
+            expected_sha = parse_sha256_text(sha_bytes.decode("utf-8", errors="ignore"))
+            if expected_sha:
+                actual_sha = hashlib.sha256(zip_bytes).hexdigest().lower()
+                if actual_sha != expected_sha:
+                    raise ValueError(
+                        "Error de integridad: el checksum SHA-256 del ZIP no coincide con el release"
+                    )
+
         staging_base = Path(tempfile.mkdtemp(prefix="ddi-update-"))
         try:
             os.chmod(staging_base, 0o700)
             staged_root, archive_version = validate_and_extract_update_zip(
                 zip_bytes, staging_base
             )
-            if parse_semver(archive_version) != parse_semver(expected_version):
+            if parse_semver_key(archive_version) != parse_semver_key(expected_version):
                 raise ValueError(
                     f"La versión del ZIP ({archive_version}) no coincide con el release ({expected_version})"
                 )
@@ -586,9 +703,11 @@ class PluginUpdater:
         finally:
             shutil.rmtree(staging_base, ignore_errors=True)
 
-    async def install_latest_update(self) -> Dict[str, Any]:
+    async def install_latest_update(
+        self, include_prereleases: bool = False, force: bool = False
+    ) -> Dict[str, Any]:
         async with self._lock:
-            info = await self.check_for_updates()
+            info = await self.check_for_updates(include_prereleases=include_prereleases)
             if not info.get("ok"):
                 return {
                     "ok": False,
@@ -597,7 +716,7 @@ class PluginUpdater:
                     "reload_required": False,
                     "error": info.get("error") or "No se pudo comprobar actualizaciones",
                 }
-            if not info.get("update_available"):
+            if not force and not info.get("update_available"):
                 return {
                     "ok": True,
                     "installed_version": self._current_version,
@@ -608,9 +727,13 @@ class PluginUpdater:
                 }
             download_url = str(info.get("download_url") or "")
             expected_version = str(info.get("latest_version") or "")
+            sha256_url = info.get("sha256_url")
             try:
                 result = await asyncio.to_thread(
-                    self._download_and_install_sync, download_url, expected_version
+                    self._download_and_install_sync,
+                    download_url,
+                    expected_version,
+                    sha256_url,
                 )
                 self.logger.info(
                     "Installed Decky Discord Integration v%s (%d files updated)",

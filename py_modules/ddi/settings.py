@@ -8,12 +8,13 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import urllib.parse
 from typing import Any, Dict, Optional
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 VALID_HEADLESS_BACKENDS = ("auto", "gamescope", "xvfb", "xwayland")
 VALID_FLATPAK_IDS = (
@@ -23,7 +24,16 @@ VALID_FLATPAK_IDS = (
     "com.discordapp.DiscordCanary",
 )
 VALID_PHOENIX_MODES = ("auto", "electron", "phoenix")
-VALID_PRESENCE_MODES = ("distro", "steam_deck", "steam_machine", "htpc", "game_only")
+VALID_PRESENCE_MODES = (
+    "distro",
+    "steamos",
+    "bazzite",
+    "steam_deck",
+    "steam_machine",
+    "htpc",
+    "linux",
+    "app_only",
+)
 VALID_PREPOSITIONS = ("en", "on")
 VALID_ICON_ASSET_MODES = ("asset_key", "external_url")
 
@@ -91,17 +101,23 @@ def is_safe_ipc_socket_path(path: str) -> bool:
 class PluginSettings:
     schema_version: int = SCHEMA_VERSION
 
+    # 0. Master integration switch
+    integration_enabled: bool = True
+
     # 1. Background Discord runner
     background_enabled: bool = True
-    auto_start_discord: bool = False
+    auto_start_discord: bool = True
     headless_backend: str = "auto"
     flatpak_app_id: str = "auto"
     phoenix_compatibility_mode: str = "auto"
 
-    # 2. Discord Rich Presence
+    # 2. Discord Rich Presence & Privacy
     presence_enabled: bool = True
-    presence_mode: str = "distro"  # distro | steam_deck | steam_machine | htpc | game_only
+    presence_mode: str = "distro"  # distro | steamos | bazzite | steam_deck | steam_machine | htpc | linux | app_only
     presence_preposition: str = "en"  # en | on
+    report_home_menu: bool = False
+    user_pronouns: str = ""  # local-only display badge next to username
+    user_tag: str = ""  # local-only display tag (max 4 letters)
     show_game_icon: bool = True
     show_platform_icon: bool = True
     show_elapsed_time: bool = True
@@ -118,13 +134,10 @@ class PluginSettings:
     suppress_discord_sounds: bool = True
     notification_rate_limit_ms: int = 1200
 
-    # 4. QAM UX
+    # 4. QAM & System
     dedicated_qam_tab: bool = True
     show_ram_usage: bool = False
-
-    # 5. Voice module (TBA v1.1.0)
-    voice_module_enabled: bool = False
-    voice_krisp_preferred: bool = True
+    include_prereleases: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -171,16 +184,37 @@ class PluginSettings:
         if custom_ipc_socket and not is_safe_ipc_socket_path(custom_ipc_socket):
             custom_ipc_socket = ""
 
+        # Migrate legacy "game_only" -> "app_only" cleanly
+        raw_mode = raw.get("presence_mode", defaults.presence_mode)
+        if raw_mode == "game_only":
+            presence_mode = "app_only"
+        elif isinstance(raw_mode, str) and raw_mode in VALID_PRESENCE_MODES:
+            presence_mode = raw_mode
+        else:
+            presence_mode = defaults.presence_mode
+
+        # Local-only pronouns (single-line, trimmed, max 32 chars)
+        raw_pronouns = _str("user_pronouns", 32)
+        user_pronouns = re.sub(r"[\r\n\t]+", " ", raw_pronouns).strip()
+
+        # Local-only personal tag (strictly max 4 letters; whitespace/symbols stripped)
+        raw_tag = _str("user_tag", 16)
+        user_tag = "".join(ch for ch in raw_tag if ch.isalpha())[:4]
+
         return cls(
             schema_version=SCHEMA_VERSION,
+            integration_enabled=_bool("integration_enabled"),
             background_enabled=_bool("background_enabled"),
             auto_start_discord=_bool("auto_start_discord"),
             headless_backend=_choice("headless_backend", VALID_HEADLESS_BACKENDS),
             flatpak_app_id=_choice("flatpak_app_id", VALID_FLATPAK_IDS),
             phoenix_compatibility_mode=_choice("phoenix_compatibility_mode", VALID_PHOENIX_MODES),
             presence_enabled=_bool("presence_enabled"),
-            presence_mode=_choice("presence_mode", VALID_PRESENCE_MODES),
+            presence_mode=presence_mode,
             presence_preposition=_choice("presence_preposition", VALID_PREPOSITIONS),
+            report_home_menu=_bool("report_home_menu"),
+            user_pronouns=user_pronouns,
+            user_tag=user_tag,
             show_game_icon=_bool("show_game_icon"),
             show_platform_icon=_bool("show_platform_icon"),
             show_elapsed_time=_bool("show_elapsed_time"),
@@ -196,8 +230,7 @@ class PluginSettings:
             notification_rate_limit_ms=_int_clamped("notification_rate_limit_ms", 250, 10000),
             dedicated_qam_tab=_bool("dedicated_qam_tab"),
             show_ram_usage=_bool("show_ram_usage"),
-            voice_module_enabled=_bool("voice_module_enabled"),
-            voice_krisp_preferred=_bool("voice_krisp_preferred"),
+            include_prereleases=_bool("include_prereleases"),
         )
 
 

@@ -47,7 +47,6 @@ from ddi.session import SessionInfo, detect_session_mode
 from ddi.settings import SettingsManager
 from ddi.steam_detector import SteamProcessDetector
 from ddi.updater import PluginUpdater
-from ddi.voice import PlannedVoiceController
 
 
 PRESENCE_KEEPALIVE_INTERVAL_SEC = 60.0
@@ -85,7 +84,6 @@ class Plugin:
         self._notifications: Optional[NotificationBridge] = None
         self._steam_detector: Optional[SteamProcessDetector] = None
         self._updater: Optional[PluginUpdater] = None
-        self._voice: Optional[PlannedVoiceController] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
         self._background_tasks: Set[asyncio.Task[Any]] = set()
         self._frontend_game_active: bool = False
@@ -158,10 +156,6 @@ class Plugin:
             current_version=__version__,
             logger=self._logger,
         )
-        self._voice = PlannedVoiceController(
-            enabled_in_settings=settings.voice_module_enabled,
-            krisp_preferred=settings.voice_krisp_preferred,
-        )
 
     async def _is_discord_flatpak_installed(self) -> bool:
         if not self._launcher:
@@ -175,7 +169,12 @@ class Plugin:
         settings = self._settings_mgr.current
         session = await asyncio.to_thread(self._detect_session)
         self._last_session = session
-        if not session.is_desktop and settings.background_enabled and settings.auto_start_discord:
+        if (
+            not session.is_desktop
+            and settings.integration_enabled
+            and settings.background_enabled
+            and settings.auto_start_discord
+        ):
             await self._start_discord_after_notifications()
 
     async def _on_discord_notification(self, notif: DiscordNotification) -> None:
@@ -255,12 +254,13 @@ class Plugin:
                 changed = True
         elif session.is_gaming and prev_mode == "desktop":
             self._logger.info("Returned to Gaming Mode (%s); resuming background controls.", session.reason)
-            if settings.notifications_enabled and not self._notifications.get_status()["enabled"]:
-                await self._notifications.start()
-            if settings.background_enabled and settings.auto_start_discord:
-                if settings.notifications_enabled:
-                    await self._notifications.wait_until_ready(timeout=3.0)
-                await self._launcher.start(settings)
+            if settings.integration_enabled:
+                if settings.notifications_enabled and not self._notifications.get_status()["enabled"]:
+                    await self._notifications.start()
+                if settings.background_enabled and settings.auto_start_discord:
+                    if settings.notifications_enabled:
+                        await self._notifications.wait_until_ready(timeout=3.0)
+                    await self._launcher.start(settings)
             changed = True
 
         return changed
@@ -276,7 +276,7 @@ class Plugin:
             if not self._running or not self._presence or not self._settings_mgr:
                 return
             settings = self._settings_mgr.current
-            if not settings.presence_enabled:
+            if not settings.integration_enabled or not settings.presence_enabled:
                 return
             await self._reconcile_backend_game(settings)
             if self._presence.current_game is not None:
@@ -307,7 +307,6 @@ class Plugin:
                 assert self._presence is not None
                 assert self._launcher is not None
                 assert self._ipc is not None
-                assert self._voice is not None
 
                 now_wall = time.time()
                 now_mono = time.monotonic()
@@ -316,6 +315,14 @@ class Plugin:
                 prev_mono = now_mono
 
                 settings = self._settings_mgr.current
+                session = await asyncio.to_thread(self._detect_session)
+                changed = await self._handle_session_transition(session, settings)
+
+                if not settings.integration_enabled:
+                    if changed:
+                        await self._emit_status_update()
+                    await asyncio.sleep(backoff)
+                    continue
 
                 if sleep_gap > 0.0:
                     self._logger.info(
@@ -332,9 +339,6 @@ class Plugin:
                     self._spawn_bg_task(
                         self._post_resume_refresh(), name="ddi-resume-refresh"
                     )
-
-                session = await asyncio.to_thread(self._detect_session)
-                changed = await self._handle_session_transition(session, settings)
 
                 if settings.presence_enabled:
                     if await self._reconcile_backend_game(settings):
@@ -390,7 +394,7 @@ class Plugin:
                         await self._launcher.audio.apply_mute_if_needed(
                             discord_pids=discord_pids,
                             muted=True,
-                            voice_active=self._voice.is_voice_session_active(),
+                            voice_active=False,
                         )
             except asyncio.CancelledError:
                 raise
@@ -418,7 +422,11 @@ class Plugin:
         if session.is_desktop:
             return
         settings = self._settings_mgr.current
-        if not (settings.background_enabled and settings.auto_start_discord):
+        if not (
+            settings.integration_enabled
+            and settings.background_enabled
+            and settings.auto_start_discord
+        ):
             return
         res = await self._launcher.start(settings)
         if not res.get("ok") and self._flatpak_installer is not None:
@@ -455,8 +463,9 @@ class Plugin:
             session.desktop_env,
         )
 
-        if session.is_desktop:
+        if session.is_desktop or not settings.integration_enabled:
             # Never keep headless Discord alive or own D-Bus notifications in Desktop Mode
+            # or while the master integration switch is disabled
             if self._launcher.has_headless_instance():
                 await self._launcher.stop_headless_only(settings)
         else:
@@ -524,10 +533,18 @@ class Plugin:
         assert self._presence is not None
         assert self._notifications is not None
         assert self._launcher is not None
-        assert self._voice is not None
 
         session = self._detect_session()
         self._last_session = session
+
+        # Master switch off: cleanly pause notifications, Rich Presence, and headless Discord
+        if not updated.integration_enabled:
+            if self._notifications.get_status()["enabled"]:
+                await self._notifications.stop()
+            await self._presence.clear_game(updated)
+            if self._launcher.has_headless_instance():
+                await self._launcher.stop_headless_only(updated)
+            return
 
         self._notifications.set_rate_limit_ms(updated.notification_rate_limit_ms)
         if not session.is_desktop:
@@ -545,11 +562,17 @@ class Plugin:
         if not updated.background_enabled and prev.background_enabled:
             if self._launcher.has_headless_instance():
                 await self._launcher.stop_headless_only(updated)
-
-        self._voice.configure(
-            enabled_in_settings=updated.voice_module_enabled,
-            krisp_preferred=updated.voice_krisp_preferred,
-        )
+        elif (
+            not prev.integration_enabled
+            and updated.integration_enabled
+            and not session.is_desktop
+            and updated.background_enabled
+            and updated.auto_start_discord
+        ):
+            self._spawn_bg_task(
+                self._start_discord_after_notifications(),
+                name="ddi-integration-enable-start",
+            )
 
         self._presence.icons.clear_cache()
         if updated.presence_enabled:
@@ -583,12 +606,10 @@ class Plugin:
         assert self._launcher is not None
         assert self._presence is not None
         assert self._notifications is not None
-        assert self._voice is not None
 
         settings = self._settings_mgr.current
         session = self._detect_session()
         self._last_session = session
-        voice_state = await self._voice.get_state()
 
         # Redact API keys from periodic status broadcasts (full settings are fetched via get_settings)
         safe_settings = settings.to_dict()
@@ -606,7 +627,6 @@ class Plugin:
             "discord": discord_status,
             "presence": self._presence.get_status(settings),
             "notifications": self._notifications.get_status(),
-            "voice": voice_state.to_dict(),
             "has_steamgriddb_api_key": has_sgdb_key,
             "settings": safe_settings,
         }
@@ -647,7 +667,7 @@ class Plugin:
             if not self._running or not self._presence or not self._settings_mgr:
                 return
             settings = self._settings_mgr.current
-            if not settings.presence_enabled:
+            if not settings.integration_enabled or not settings.presence_enabled:
                 return
             await self._reconcile_backend_game(settings)
             if self._presence.current_game is not None:
@@ -782,35 +802,28 @@ class Plugin:
 
     # --- GitHub Releases Self-Updater Methods ---
 
-    async def check_for_updates(self) -> Dict[str, Any]:
+    async def check_for_updates(self, include_prereleases: Optional[bool] = None) -> Dict[str, Any]:
         self._ensure_initialized()
         assert self._updater is not None
-        return await self._updater.check_for_updates()
+        assert self._settings_mgr is not None
+        use_pre = (
+            self._settings_mgr.current.include_prereleases
+            if include_prereleases is None
+            else bool(include_prereleases)
+        )
+        return await self._updater.check_for_updates(include_prereleases=use_pre)
 
-    async def install_latest_update(self) -> Dict[str, Any]:
+    async def install_latest_update(
+        self, include_prereleases: Optional[bool] = None, force: bool = False
+    ) -> Dict[str, Any]:
         self._ensure_initialized()
         assert self._updater is not None
-        return await self._updater.install_latest_update()
-
-    # --- Voice TBA v1.1.0 Callable Stubs ---
-
-    async def get_voice_state(self) -> Dict[str, Any]:
-        self._ensure_initialized()
-        assert self._voice is not None
-        return (await self._voice.get_state()).to_dict()
-
-    async def voice_action(self, action: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        self._ensure_initialized()
-        assert self._voice is not None
-        data = payload or {}
-        if action == "join":
-            return await self._voice.join_channel(str(data.get("channel_id", "")))
-        if action == "leave":
-            return await self._voice.leave_channel()
-        if action == "mute":
-            return await self._voice.set_mic_muted(bool(data.get("muted", False)))
-        if action == "deafen":
-            return await self._voice.set_audio_deafened(bool(data.get("deafened", False)))
-        if action == "krisp":
-            return await self._voice.set_krisp_enabled(bool(data.get("enabled", True)))
-        return {"ok": False, "tba": True, "target_version": "1.1.0", "action": action}
+        assert self._settings_mgr is not None
+        use_pre = (
+            self._settings_mgr.current.include_prereleases
+            if include_prereleases is None
+            else bool(include_prereleases)
+        )
+        return await self._updater.install_latest_update(
+            include_prereleases=use_pre, force=bool(force)
+        )

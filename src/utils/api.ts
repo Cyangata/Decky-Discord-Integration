@@ -5,7 +5,6 @@ import type {
   PluginStatus,
   UpdateCheckResult,
   UpdateInstallResult,
-  VoiceStatus,
 } from "../types/plugin";
 
 export const apiGetStatus = callable<[], PluginStatus>("get_status");
@@ -43,13 +42,11 @@ export const apiCancelDiscordFlatpakInstall = callable<
   { ok: boolean; installer?: FlatpakInstallerStatus }
 >("cancel_discord_flatpak_install");
 
-export const apiCheckForUpdates = callable<[], UpdateCheckResult>("check_for_updates");
-export const apiInstallLatestUpdate = callable<[], UpdateInstallResult>(
-  "install_latest_update"
-);
-
-export const apiGetVoiceState = callable<[], VoiceStatus>("get_voice_state");
-export const apiVoiceAction = callable<
-  [action: string, payload?: Record<string, unknown>],
-  { ok: boolean; tba?: boolean; target_version?: string; message?: string }
->("voice_action");
+export const apiCheckForUpdates = callable<
+  [include_prereleases?: boolean],
+  UpdateCheckResult
+>("check_for_updates");
+export const apiInstallLatestUpdate = callable<
+  [include_prereleases?: boolean, force?: boolean],
+  UpdateInstallResult
+>("install_latest_update");

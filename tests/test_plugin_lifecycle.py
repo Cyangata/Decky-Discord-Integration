@@ -17,7 +17,7 @@ from tests.test_ipc_and_presence import MockDiscordIPCServer
 
 
 class TestPluginLifecycle(unittest.IsolatedAsyncioTestCase):
-    async def test_full_plugin_flow_and_voice_tba_contract(self) -> None:
+    async def test_full_plugin_flow_and_master_switch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sock_path = os.path.join(tmp, "discord-ipc-0")
             server = MockDiscordIPCServer(sock_path)
@@ -56,16 +56,16 @@ class TestPluginLifecycle(unittest.IsolatedAsyncioTestCase):
                 rec = await plugin.reconnect_ipc()
                 self.assertTrue(rec["ok"])
 
-                # Report running game
+                # Report running app
                 res = await plugin.report_running_game(
                     app_id="2142790",
-                    title="Fields of Mistria",
+                    title="Sample App",
                     is_steam_game=True,
                 )
                 self.assertTrue(res["ok"])
                 self.assertEqual(
                     server.received_activities[-1]["details"],
-                    "Fields of Mistria en Steam Machine",
+                    "Sample App en Steam Machine",
                 )
 
                 # Test silent notification emission
@@ -76,22 +76,18 @@ class TestPluginLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(notif_events[0]["silent"])
                 self.assertFalse(notif_events[0]["interactive"])
 
-                # Test v1.1.0 Voice TBA stubs
-                v_state = await plugin.get_voice_state()
-                self.assertFalse(v_state["available"])
-                self.assertEqual(v_state["target_version"], "1.1.0")
-
-                for action in ("join", "leave", "mute", "deafen", "krisp"):
-                    v_res = await plugin.voice_action(action, {"enabled": True})
-                    self.assertFalse(v_res["ok"])
-                    self.assertTrue(v_res["tba"])
-                    self.assertEqual(v_res["target_version"], "1.1.0")
-
-                # Full status snapshot
+                # Full status snapshot (obsolete voice module removed)
                 status = await plugin.get_status()
-                self.assertEqual(status["version"], "1.2.1")
+                self.assertEqual(status["version"], "1.3.0-rc.1")
+                self.assertNotIn("voice", status)
                 self.assertTrue(status["presence"]["ipc_connected"])
-                self.assertEqual(status["presence"]["current_game"]["title"], "Fields of Mistria")
+                self.assertEqual(status["presence"]["current_game"]["title"], "Sample App")
+
+                # Master switch disables integration cleanly and clears presence
+                await plugin.update_settings({"integration_enabled": False})
+                status_off = await plugin.get_status()
+                self.assertFalse(status_off["settings"]["integration_enabled"])
+                self.assertIsNone(status_off["presence"]["current_game"])
             finally:
                 await plugin._unload()
                 await server.stop()

@@ -195,8 +195,8 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                     icon_asset_mode="asset_key",
                 )
 
-                # 1. Start Fields of Mistria on Bazzite
-                ok = await presence.set_game("2142790", "Fields of Mistria", True, settings)
+                # 1. Start Sample App on Bazzite
+                ok = await presence.set_game("2142790", "Sample App", True, settings)
                 self.assertTrue(ok)
                 self.assertTrue(ipc.connected)
                 self.assertEqual(ipc.user_info.get("username"), "deck_gamer")
@@ -205,7 +205,7 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 assert act is not None
                 self.assertEqual(act["type"], 0)
                 self.assertEqual(act["status_display_type"], 2)  # DETAILS promoted
-                self.assertEqual(act["details"], "Fields of Mistria en Bazzite")
+                self.assertEqual(act["details"], "Sample App en Bazzite")
                 self.assertEqual(act["assets"]["small_image"], "distro_bazzite")
                 self.assertEqual(act["assets"]["small_text"], "Bazzite")
                 self.assertIn("2142790", act["assets"]["large_image"])
@@ -217,7 +217,7 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(ok2)
                 act2 = server.received_activities[-1]
                 assert act2 is not None
-                self.assertEqual(act2["details"], "Fields of Mistria en HTPC")
+                self.assertEqual(act2["details"], "Sample App en HTPC")
                 self.assertEqual(act2["assets"]["small_image"], "device_htpc")
                 self.assertEqual(act2["timestamps"]["start"], first_start_ts)
 
@@ -227,7 +227,7 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(ok3)
                 act3 = server.received_activities[-1]
                 assert act3 is not None
-                self.assertEqual(act3["details"], "Fields of Mistria")
+                self.assertEqual(act3["details"], "Sample App")
                 self.assertNotIn("state", act3)
                 self.assertNotIn("small_image", act3["assets"])
 
@@ -320,12 +320,12 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                     custom_ipc_socket_path=sock_path,
                     presence_mode="distro",
                 )
-                self.assertTrue(await presence.set_game("2142790", "Fields of Mistria", True, settings))
+                self.assertTrue(await presence.set_game("2142790", "Sample App", True, settings))
                 self.assertEqual(len(strict_server.received_activities), 1)
                 act = strict_server.received_activities[0]
                 assert act is not None
                 self.assertNotIn("status_display_type", act)
-                self.assertEqual(act["details"], "Fields of Mistria en Bazzite")
+                self.assertEqual(act["details"], "Sample App en Bazzite")
                 await ipc2.close()
             finally:
                 await strict_server.stop()

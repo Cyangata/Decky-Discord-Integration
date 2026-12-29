@@ -412,13 +412,13 @@ method call time=1700000.2 sender=:1.88 -> destination=org.freedesktop.portal.De
       )
       dict entry(
          string "body"
-         variant             string "¿Entras a Fields of Mistria?"
+         variant             string "¿Entras a Sample App?"
       )
    ]
 """
         self.assertEqual(
             parse_dbus_monitor_notify_block(portal_block),
-            ("Discord", "Luna (MD)", "¿Entras a Fields of Mistria?"),
+            ("Discord", "Luna (MD)", "¿Entras a Sample App?"),
         )
 
     async def test_dbus_owner_mode_filters_forwards_and_replies_to_properties(self) -> None:
@@ -449,7 +449,7 @@ method call time=1700000.2 sender=:1.88 -> destination=org.freedesktop.portal.De
                     101,
                     "Discord",
                     "Alex (#coop)",
-                    "<i>¿Entras a Fields of Mistria?</i>",
+                    "<i>¿Entras a Sample App?</i>",
                     desktop_entry="com.discordapp.Discord",
                 )
                 # Immediate duplicate -> deduplicated
@@ -457,7 +457,7 @@ method call time=1700000.2 sender=:1.88 -> destination=org.freedesktop.portal.De
                     102,
                     "Discord",
                     "Alex (#coop)",
-                    "<i>¿Entras a Fields of Mistria?</i>",
+                    "<i>¿Entras a Sample App?</i>",
                 )
                 # Properties.GetAll on StatusNotifierWatcher returns IsStatusNotifierHostRegistered=True
                 await broker.send_properties_get_all(103, "org.kde.StatusNotifierWatcher")
@@ -477,7 +477,7 @@ method call time=1700000.2 sender=:1.88 -> destination=org.freedesktop.portal.De
                 await asyncio.sleep(0.15)
                 self.assertEqual(len(received), 2)
                 self.assertEqual(received[0].title, "Alex (#coop)")
-                self.assertEqual(received[0].body, "¿Entras a Fields of Mistria?")
+                self.assertEqual(received[0].body, "¿Entras a Sample App?")
                 self.assertFalse(received[0].is_call)
                 self.assertEqual(received[1].title, "Llamada · Luna")
                 self.assertIn("No se puede contestar en Modo Juego", received[1].body)

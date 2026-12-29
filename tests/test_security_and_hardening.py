@@ -146,7 +146,7 @@ class TestSecurityAndHardening(unittest.IsolatedAsyncioTestCase):
                 await plugin.update_settings(
                     {
                         "steamgriddb_api_key": "super-secret-api-key",
-                        "voice_module_enabled": True,
+                        "report_home_menu": True,
                     }
                 )
                 status = await plugin.get_status()
@@ -156,10 +156,11 @@ class TestSecurityAndHardening(unittest.IsolatedAsyncioTestCase):
                 full = await plugin.get_settings()
                 self.assertEqual(full["steamgriddb_api_key"], "super-secret-api-key")
 
-                # Reset must reconcile voice_module_enabled back to False on the controller
-                await plugin.reset_settings()
-                vstate = await plugin.get_voice_state()
-                self.assertFalse(vstate["enabled_in_settings"])
+                # Reset must reconcile settings back to defaults
+                reset = await plugin.reset_settings()
+                self.assertFalse(reset["report_home_menu"])
+                self.assertTrue(reset["integration_enabled"])
+                self.assertEqual(reset["steamgriddb_api_key"], "")
             finally:
                 await plugin._unload()
                 plugin_main.decky.DECKY_PLUGIN_SETTINGS_DIR = orig_dir

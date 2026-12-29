@@ -29,9 +29,12 @@ KNOWN_DISTRO_LABELS: Dict[str, Tuple[str, str]] = {
 }
 
 DEVICE_LABELS: Dict[str, Tuple[str, str]] = {
+    "steamos": ("SteamOS", "steamos"),
+    "bazzite": ("Bazzite", "bazzite"),
     "steam_deck": ("Steam Deck", "steam-deck"),
     "steam_machine": ("Steam Machine", "steam-machine"),
     "htpc": ("HTPC", "htpc"),
+    "linux": ("Linux", "linux"),
 }
 
 ASSET_KEYS: Dict[str, str] = {
@@ -164,7 +167,7 @@ def resolve_platform_badge(
     """
     Return (label, small_image_value, icon_slug) for the selected presence_mode.
     """
-    if mode == "game_only":
+    if mode in ("app_only", "game_only"):
         return (None, None, None)
 
     if mode == "distro":
@@ -201,21 +204,21 @@ def format_presence_texts(
     preposition: str = "en",
 ) -> Tuple[str, Optional[str]]:
     """
-    Build (details, state) designed for status_display_type=2 (DETAILS).
+    Build (details, state) for Discord Rich Presence.
 
     With Discord type=0 (Playing) and status_display_type=2:
-      - mode="distro" (Bazzite): details="Fields of Mistria en Bazzite"
-        -> Friends see: "Jugando Fields of Mistria en Bazzite"
-      - mode="steam_deck": details="Fields of Mistria en Steam Deck"
-      - mode="steam_machine": details="Fields of Mistria en Steam Machine"
-      - mode="htpc": details="Fields of Mistria en HTPC"
-      - mode="game_only": details="Fields of Mistria"
-        -> Friends see: "Jugando Fields of Mistria"
+      - mode="distro" (Bazzite): details="Sample App en Bazzite"
+      - mode="steamos": details="Sample App en SteamOS"
+      - mode="steam_deck": details="Sample App en Steam Deck"
+      - mode="steam_machine": details="Sample App en Steam Machine"
+      - mode="htpc": details="Sample App en HTPC"
+      - mode="linux": details="Sample App en Linux"
+      - mode="app_only": details="Sample App"
     """
-    clean_title = sanitize_discord_text(game_title or "Steam Game", max_len=96)
+    clean_title = sanitize_discord_text(game_title or "Steam App", max_len=96)
     prep = "on" if preposition == "on" else "en"
 
-    if mode == "game_only":
+    if mode in ("app_only", "game_only"):
         return (clean_title, None)
 
     if mode == "distro":

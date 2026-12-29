@@ -123,7 +123,7 @@ class TestLauncherAndAudio(unittest.TestCase):
 Sink Input #41
 \tDriver: PipeWire
 \tProperties:
-\t\tapplication.name = "Fields of Mistria"
+\t\tapplication.name = "Sample App"
 \t\tmedia.name = "Game Audio"
 
 Sink Input #57

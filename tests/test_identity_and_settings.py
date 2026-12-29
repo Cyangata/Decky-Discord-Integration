@@ -69,25 +69,28 @@ class TestIdentity(unittest.TestCase):
     def test_format_all_presence_modes(self) -> None:
         bazzite = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n')
 
-        details, state = format_presence_texts("Fields of Mistria", "distro", bazzite, "en")
-        self.assertEqual(details, "Fields of Mistria en Bazzite")
+        details, state = format_presence_texts("Sample App", "distro", bazzite, "en")
+        self.assertEqual(details, "Sample App en Bazzite")
         self.assertEqual(state, "Modo Juego · Bazzite")
 
-        details_en, state_en = format_presence_texts("Fields of Mistria", "distro", bazzite, "on")
-        self.assertEqual(details_en, "Fields of Mistria on Bazzite")
+        details_en, state_en = format_presence_texts("Sample App", "distro", bazzite, "on")
+        self.assertEqual(details_en, "Sample App on Bazzite")
         self.assertEqual(state_en, "Gaming Mode · Bazzite")
 
-        d_deck, _ = format_presence_texts("Fields of Mistria", "steam_deck", bazzite, "en")
-        self.assertEqual(d_deck, "Fields of Mistria en Steam Deck")
+        d_steamos, _ = format_presence_texts("Sample App", "steamos", bazzite, "en")
+        self.assertEqual(d_steamos, "Sample App en SteamOS")
 
-        d_sm, _ = format_presence_texts("Fields of Mistria", "steam_machine", bazzite, "en")
-        self.assertEqual(d_sm, "Fields of Mistria en Steam Machine")
+        d_deck, _ = format_presence_texts("Sample App", "steam_deck", bazzite, "en")
+        self.assertEqual(d_deck, "Sample App en Steam Deck")
 
-        d_htpc, _ = format_presence_texts("Fields of Mistria", "htpc", bazzite, "en")
-        self.assertEqual(d_htpc, "Fields of Mistria en HTPC")
+        d_sm, _ = format_presence_texts("Sample App", "steam_machine", bazzite, "en")
+        self.assertEqual(d_sm, "Sample App en Steam Machine")
 
-        d_only, s_only = format_presence_texts("Fields of Mistria", "game_only", bazzite, "en")
-        self.assertEqual(d_only, "Fields of Mistria")
+        d_htpc, _ = format_presence_texts("Sample App", "htpc", bazzite, "en")
+        self.assertEqual(d_htpc, "Sample App en HTPC")
+
+        d_only, s_only = format_presence_texts("Sample App", "app_only", bazzite, "en")
+        self.assertEqual(d_only, "Sample App")
         self.assertIsNone(s_only)
 
     def test_platform_badges_asset_key_and_external_url(self) -> None:
@@ -107,6 +110,7 @@ class TestIdentity(unittest.TestCase):
             ("Steam Machine", "https://cdn.example.com/icons/steam-machine.png", "steam-machine"),
         )
 
+        self.assertEqual(resolve_platform_badge("app_only", bazzite), (None, None, None))
         self.assertEqual(resolve_platform_badge("game_only", bazzite), (None, None, None))
 
     def test_sanitize_discord_text_bounds(self) -> None:
@@ -121,8 +125,14 @@ class TestSettingsManager(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = SettingsManager(tmp)
             loaded = mgr.load()
+            self.assertEqual(loaded.schema_version, 2)
+            self.assertTrue(loaded.integration_enabled)
             self.assertEqual(loaded.presence_mode, "distro")
-            self.assertFalse(loaded.auto_start_discord)
+            self.assertTrue(loaded.auto_start_discord)
+            self.assertFalse(loaded.report_home_menu)
+            self.assertEqual(loaded.user_pronouns, "")
+            self.assertEqual(loaded.user_tag, "")
+            self.assertFalse(loaded.include_prereleases)
 
             updated = mgr.update(
                 {
@@ -130,7 +140,11 @@ class TestSettingsManager(unittest.TestCase):
                     "notification_duration_ms": 999999,  # should clamp to 15000
                     "discord_client_id": "not-digits!!",  # invalid -> empty default (primary catalog mode)
                     "headless_backend": "invalid_backend",  # should fall back to auto
-                    "voice_module_enabled": True,
+                    "user_pronouns": "  She/her\n ",
+                    "user_tag": " gata99! ",  # max 4 letters only
+                    "report_home_menu": True,
+                    "include_prereleases": True,
+                    "voice_module_enabled": True,  # obsolete key ignored cleanly
                 }
             )
             self.assertEqual(updated.presence_mode, "htpc")
@@ -138,7 +152,20 @@ class TestSettingsManager(unittest.TestCase):
             self.assertEqual(updated.discord_client_id, "")
             self.assertFalse(updated.use_custom_client_id)
             self.assertEqual(updated.headless_backend, "auto")
-            self.assertTrue(updated.voice_module_enabled)
+            self.assertEqual(updated.user_pronouns, "She/her")
+            self.assertEqual(updated.user_tag, "gata")
+            self.assertTrue(updated.report_home_menu)
+            self.assertTrue(updated.include_prereleases)
+
+            # Whitespace-only pronouns/tag collapse to empty string (no UI gap)
+            empty_profile = mgr.update({"user_pronouns": "   ", "user_tag": "  123 "})
+            self.assertEqual(empty_profile.user_pronouns, "")
+            self.assertEqual(empty_profile.user_tag, "")
+
+            # Legacy v1 "game_only" migrates cleanly to "app_only"
+            legacy = PluginSettings.from_dict({"schema_version": 1, "presence_mode": "game_only"})
+            self.assertEqual(legacy.presence_mode, "app_only")
+            self.assertEqual(legacy.schema_version, 2)
 
             # Retired/deleted IDs must clear cleanly instead of being forced
             migrated = mgr.update({"discord_client_id": "1586535849888055419", "use_custom_client_id": True})

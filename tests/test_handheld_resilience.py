@@ -78,7 +78,7 @@ class TestHandheldResilience(unittest.IsolatedAsyncioTestCase):
                 "ddi.ipc.discover_ipc_sockets",
                 side_effect=lambda *_a, **_kw: [sock] if os.path.exists(sock) else [],
             ):
-                ok_before = await pm.set_game("2142790", "Fields of Mistria", True, settings)
+                ok_before = await pm.set_game("2142790", "Sample App", True, settings)
                 self.assertFalse(ok_before)
                 assert pm.current_game is not None
                 original_start = pm.current_game.started_at
@@ -91,7 +91,7 @@ class TestHandheldResilience(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(ok_after)
                     act = server.received_activities[-1]
                     assert act is not None
-                    self.assertEqual(act["details"], "Fields of Mistria en Bazzite")
+                    self.assertEqual(act["details"], "Sample App en Bazzite")
                     self.assertEqual(act["timestamps"]["start"], original_start)
                     await ipc.close()
                 finally:

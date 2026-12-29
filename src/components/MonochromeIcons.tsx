@@ -34,21 +34,6 @@ export const ProjectGamepadIcon: FC<IconProps> = ({ size = 24, ...props }) => (
   </svg>
 );
 
-export const DiscordMarkIcon: FC<IconProps> = ({ size = 20, ...props }) => (
-  <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
-    <path
-      d="M174 166 C206 154 234 150 256 150 C278 150 306 154 338 166 C368 206 382 260 384 316 C356 338 326 350 296 358 L280 330 C264 334 248 334 232 330 L216 358 C186 350 156 338 128 316 C130 260 144 206 174 166 Z"
-      stroke="currentColor"
-      strokeWidth="26"
-      strokeLinejoin="round"
-      fill="currentColor"
-      fillOpacity="0.14"
-    />
-    <circle cx="212" cy="258" r="24" fill="currentColor" />
-    <circle cx="300" cy="258" r="24" fill="currentColor" />
-  </svg>
-);
-
 export const SteamDeckIcon: FC<IconProps> = ({ size = 22, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
     {/* Minimalist monochrome Steam Deck emblem (optically centered with rounded arc ends) */}
@@ -164,6 +149,6 @@ export const PlatformIconBySlug: FC<{ slug?: string | null; size?: number }> = (
     case "linux":
       return <LinuxIcon size={size} />;
     default:
-      return <DiscordMarkIcon size={size} />;
+      return <ProjectGamepadIcon size={size} />;
   }
 };

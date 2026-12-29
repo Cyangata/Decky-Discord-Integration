@@ -26,7 +26,7 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                 [
                     {
                         "id": "1270214804296040459",
-                        "name": "Fields of Mistria",
+                        "name": "Sample App",
                         "aliases": [],
                         "third_party_skus": [{"distributor": "steam", "id": "2142790"}],
                     },
@@ -48,7 +48,7 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
 
             # Reload fresh instance from disk cache (offline clean SteamOS boot!)
             cat2 = DiscordAppCatalog(cache_dir=tmp, allow_network=False)
-            cid1, src1 = await cat2.resolve_for_game("2142790", "Fields of Mistria")
+            cid1, src1 = await cat2.resolve_for_game("2142790", "Sample App")
             self.assertEqual((cid1, src1), ("1270214804296040459", "catalog_steam_sku"))
 
             cid2, src2 = await cat2.resolve_for_game("3564860", "Stellar Blade™ Demo")

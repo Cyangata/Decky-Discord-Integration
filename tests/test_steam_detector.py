@@ -38,8 +38,8 @@ class TestSteamDetector(unittest.TestCase):
             ["/home/deck/.local/share/Steam", "/run/media/mmcblk0p1/SteamLibrary"],
         )
 
-        acf = '"AppState"\n{\n\t"appid"\t\t"2142790"\n\t"name"\t\t"Fields of Mistria"\n}\n'
-        self.assertEqual(parse_appmanifest_name(acf), "Fields of Mistria")
+        acf = '"AppState"\n{\n\t"appid"\t\t"2142790"\n\t"name"\t\t"Sample App"\n}\n'
+        self.assertEqual(parse_appmanifest_name(acf), "Sample App")
 
     def test_detect_running_game_on_sd_library_and_ignore_proton(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,7 +64,7 @@ class TestSteamDetector(unittest.TestCase):
                 "w",
                 encoding="utf-8",
             ) as fh:
-                fh.write('"AppState"\n{\n"appid"\t"2142790"\n"name"\t"Fields of Mistria"\n}\n')
+                fh.write('"AppState"\n{\n"appid"\t"2142790"\n"name"\t"Sample App"\n}\n')
 
             # Process 500: Proton Experimental (should be ignored)
             with open(os.path.join(proc, "500", "environ"), "wb") as fh:
@@ -83,7 +83,7 @@ class TestSteamDetector(unittest.TestCase):
             self.assertIsNotNone(detected)
             assert detected is not None
             self.assertEqual(detected.app_id, "2142790")
-            self.assertEqual(detected.title, "Fields of Mistria")
+            self.assertEqual(detected.title, "Sample App")
             self.assertTrue(detected.is_steam_game)
 
 

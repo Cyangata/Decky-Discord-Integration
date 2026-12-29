@@ -293,7 +293,7 @@ export const PluginPanel: FC = () => {
       noUpdatePressCountRef.current = 0;
       setUpdateInfo({
         ok: false,
-        current_version: status?.version || "1.2.1",
+        current_version: status?.version || "1.3.0-rc.1",
         latest_version: null,
         tag_name: null,
         release_name: null,
@@ -363,10 +363,13 @@ export const PluginPanel: FC = () => {
 
   const presenceModeOptions: Array<{ data: PresenceMode; label: string }> = [
     { data: "distro", label: `Distro automática (${system.distro_name})` },
+    { data: "steamos", label: "SteamOS" },
+    { data: "bazzite", label: "Bazzite" },
     { data: "steam_deck", label: "Steam Deck" },
     { data: "steam_machine", label: "Steam Machine" },
-    { data: "htpc", label: "HTPC (Monocromático)" },
-    { data: "game_only", label: "Solo título del juego" },
+    { data: "htpc", label: "HTPC" },
+    { data: "linux", label: "Linux" },
+    { data: "app_only", label: "Solo título de la aplicación" },
   ];
 
   const prepositionOptions: Array<{ data: PresencePreposition; label: string }> = [
@@ -602,7 +605,7 @@ export const PluginPanel: FC = () => {
                     {/* Badge monocromático de distro/dispositivo superpuesto en esquina inferior derecha */}
                     {canShowGameArt &&
                       settings.show_platform_icon &&
-                      settings.presence_mode !== "game_only" &&
+                      settings.presence_mode !== "app_only" &&
                       presence.preview.platform_icon_slug && (
                         <div
                           style={{
@@ -943,7 +946,7 @@ export const PluginPanel: FC = () => {
                   />
                 </PanelSectionRow>
 
-                {settings.presence_mode !== "game_only" && (
+                {settings.presence_mode !== "app_only" && (
                   <PanelSectionRow>
                     <DropdownItem
                       label="Idioma del texto"
@@ -969,7 +972,7 @@ export const PluginPanel: FC = () => {
                   />
                 </PanelSectionRow>
 
-                {settings.presence_mode !== "game_only" && (
+                {settings.presence_mode !== "app_only" && (
                   <PanelSectionRow>
                     <ToggleField
                       label="Mostrar ícono de distro / dispositivo"

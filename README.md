@@ -70,7 +70,7 @@ flowchart LR
 
 ### 2. Discord Rich Presence by Distro or Device
 Formats your Discord activity using `status_display_type: 2` (`DETAILS`) with five selectable modes:
-- **Linux Distro (auto-detected):** e.g. `Playing Fields of Mistria on Bazzite` / `Jugando Fields of Mistria en Bazzite`
+- **Linux Distro (auto-detected):** e.g. `Running Sample App on Bazzite` / `Ejecutando Sample App en Bazzite`
 - **Steam Deck:** `Playing {game} on Steam Deck`
 - **Steam Machine:** `Playing {game} on Steam Machine`
 - **HTPC:** `Playing {game} on HTPC`

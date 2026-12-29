@@ -21,10 +21,13 @@ from ddi.updater import (
     ALLOWED_API_HOSTS,
     ALLOWED_DOWNLOAD_HOSTS,
     PLUGIN_NAME,
+    PluginUpdater,
     extract_semver,
     install_staged_update,
     is_newer_version,
+    normalize_semver,
     parse_semver,
+    parse_sha256_text,
     validate_and_extract_update_zip,
     validate_https_url,
 )
@@ -78,14 +81,24 @@ class TestTLSAndUpdater(unittest.TestCase):
     def test_semver_and_url_allowlist_validation(self) -> None:
         self.assertEqual(parse_semver("v1.2.3"), (1, 2, 3))
         self.assertEqual(parse_semver("1.0.0"), (1, 0, 0))
+        self.assertEqual(normalize_semver("v1.3.0-rc.1"), "1.3.0-rc.1")
         self.assertIsNone(parse_semver("latest"))
         self.assertEqual(extract_semver("Decky Discord Integration v1.0.0"), (1, 0, 0))
         self.assertEqual(extract_semver("Decky-Discord-Integration-1.1.0.zip"), (1, 1, 0))
         self.assertIsNone(extract_semver("Linux"))
         self.assertTrue(is_newer_version("v1.0.1", "1.0.0"))
         self.assertTrue(is_newer_version("1.1.0", "1.0.9"))
+        self.assertTrue(is_newer_version("1.3.0-rc.1", "1.2.1"))
+        self.assertTrue(is_newer_version("1.3.0-rc.2", "1.3.0-rc.1"))
+        self.assertTrue(is_newer_version("1.3.0", "1.3.0-rc.1"))
+        self.assertFalse(is_newer_version("1.3.0-rc.1", "1.3.0"))
+        self.assertFalse(is_newer_version("1.3.0-rc.1", "1.3.0-rc.1"))
         self.assertFalse(is_newer_version("1.0.0", "1.0.0"))
         self.assertFalse(is_newer_version("0.9.9", "1.0.0"))
+
+        digest = "a" * 64
+        self.assertEqual(parse_sha256_text(f"{digest}  Decky Discord Integration.zip\n"), digest)
+        self.assertIsNone(parse_sha256_text("not a checksum"))
 
         self.assertEqual(
             validate_https_url(
@@ -215,6 +228,84 @@ class TestTLSAndUpdater(unittest.TestCase):
             # Verify earlier overwritten dist/index.js was atomically rolled back!
             self.assertEqual((target / "dist" / "index.js").read_text(encoding="utf-8"), "ORIGINAL_JS")
             self.assertEqual((target / "main.py").read_text(encoding="utf-8"), "ORIGINAL_MAIN = True\n")
+
+    def test_prerelease_channel_and_sha256_verification(self) -> None:
+        import hashlib
+        from unittest.mock import patch
+        from ddi import updater as upd_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            target = tmp_path / "decky-discord-integration"
+            (target / "dist").mkdir(parents=True)
+            (target / "py_modules" / "ddi").mkdir(parents=True)
+            (target / "plugin.json").write_text(
+                json.dumps({"name": PLUGIN_NAME, "api_version": 1, "flags": []}),
+                encoding="utf-8",
+            )
+            (target / "package.json").write_text(
+                json.dumps({"name": "decky-discord-integration", "version": "1.2.1"}),
+                encoding="utf-8",
+            )
+            (target / "main.py").write_text("OLD = True\n", encoding="utf-8")
+            (target / "dist" / "index.js").write_text("old", encoding="utf-8")
+
+            rc_zip = _make_valid_update_zip(version="1.3.0-rc.1", main_py="RC1 = True\n")
+            good_sha = hashlib.sha256(rc_zip).hexdigest()
+            dl_url = "https://github.com/Cyangata/Decky-Discord-Integration/releases/download/v1.3.0-rc.1/Decky.Discord.Integration.zip"
+            sha_url = dl_url + ".sha256"
+
+            releases_payload = json.dumps([
+                {
+                    "tag_name": "v1.3.0-rc.1",
+                    "name": "Decky Discord Integration v1.3.0-rc.1",
+                    "draft": False,
+                    "prerelease": True,
+                    "assets": [
+                        {"name": "Decky.Discord.Integration.zip", "browser_download_url": dl_url, "size": len(rc_zip)},
+                        {"name": "Decky.Discord.Integration.zip.sha256", "browser_download_url": sha_url, "size": 96},
+                    ],
+                },
+                {
+                    "tag_name": "v1.2.1",
+                    "name": "Decky Discord Integration v1.2.1",
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [
+                        {"name": "Decky.Discord.Integration.zip", "browser_download_url": "https://github.com/Cyangata/Decky-Discord-Integration/releases/download/v1.2.1/Decky.Discord.Integration.zip", "size": 100},
+                    ],
+                },
+            ]).encode("utf-8")
+
+            updater = PluginUpdater(plugin_dir=target, current_version="1.2.1")
+            with patch.object(upd_mod, "https_get_bytes", return_value=releases_payload):
+                info = updater._fetch_latest_release_sync(include_prereleases=True)
+            self.assertTrue(info["ok"])
+            self.assertTrue(info["prerelease"])
+            self.assertEqual(info["latest_version"], "1.3.0-rc.1")
+            self.assertTrue(info["update_available"])
+            self.assertEqual(info["sha256_url"], sha_url)
+
+            # Matching SHA-256 succeeds
+            def _fake_get_good(url: str, **_kw) -> bytes:
+                if url == sha_url:
+                    return f"{good_sha}  Decky.Discord.Integration.zip\n".encode("utf-8")
+                return rc_zip
+
+            with patch.object(upd_mod, "https_get_bytes", side_effect=_fake_get_good):
+                res = updater._download_and_install_sync(dl_url, "1.3.0-rc.1", sha256_url=sha_url)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["installed_version"], "1.3.0-rc.1")
+
+            # Tampered SHA-256 is rejected before extracting
+            def _fake_get_bad(url: str, **_kw) -> bytes:
+                if url == sha_url:
+                    return ("0" * 64 + "  Decky.Discord.Integration.zip\n").encode("utf-8")
+                return rc_zip
+
+            with patch.object(upd_mod, "https_get_bytes", side_effect=_fake_get_bad):
+                with self.assertRaises(ValueError):
+                    updater._download_and_install_sync(dl_url, "1.3.0-rc.1", sha256_url=sha_url)
 
 
 class TestFlatpakInstaller(unittest.IsolatedAsyncioTestCase):

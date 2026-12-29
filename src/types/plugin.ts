@@ -7,15 +7,19 @@ export type FlatpakAppId =
 export type PhoenixMode = "auto" | "electron" | "phoenix";
 export type PresenceMode =
   | "distro"
+  | "steamos"
+  | "bazzite"
   | "steam_deck"
   | "steam_machine"
   | "htpc"
-  | "game_only";
+  | "linux"
+  | "app_only";
 export type PresencePreposition = "en" | "on";
 export type IconAssetMode = "asset_key" | "external_url";
 
 export interface PluginSettings {
   schema_version: number;
+  integration_enabled: boolean;
   background_enabled: boolean;
   auto_start_discord: boolean;
   headless_backend: HeadlessBackend;
@@ -24,6 +28,9 @@ export interface PluginSettings {
   presence_enabled: boolean;
   presence_mode: PresenceMode;
   presence_preposition: PresencePreposition;
+  report_home_menu: boolean;
+  user_pronouns: string;
+  user_tag: string;
   show_game_icon: boolean;
   show_platform_icon: boolean;
   show_elapsed_time: boolean;
@@ -39,8 +46,7 @@ export interface PluginSettings {
   notification_rate_limit_ms: number;
   dedicated_qam_tab: boolean;
   show_ram_usage: boolean;
-  voice_module_enabled: boolean;
-  voice_krisp_preferred: boolean;
+  include_prereleases: boolean;
 }
 
 export interface SystemIdentity {
@@ -106,6 +112,7 @@ export interface GameSession {
 
 export interface PresencePreview {
   is_sample: boolean;
+  is_home_menu?: boolean;
   headline: string;
   details: string;
   state: string | null;
@@ -125,6 +132,7 @@ export interface PresenceStatus {
   ipc_connected: boolean;
   ipc_socket: string | null;
   discord_user: string | null;
+  discord_display_name?: string | null;
   current_game: GameSession | null;
   last_sync_ok: boolean;
   last_error: string | null;
@@ -139,23 +147,6 @@ export interface NotificationsStatus {
   monitor_active?: boolean;
   forwarded_count: number;
   last_error: string | null;
-}
-
-export interface VoiceStatus {
-  available: boolean;
-  target_version: string;
-  enabled_in_settings: boolean;
-  connected: boolean;
-  guild_id: string | null;
-  guild_name: string | null;
-  channel_id: string | null;
-  channel_name: string | null;
-  mic_muted: boolean;
-  audio_deafened: boolean;
-  krisp_enabled: boolean;
-  krisp_supported: boolean;
-  backend_protocol: string;
-  status_message: string;
 }
 
 export interface SessionInfo {
@@ -173,7 +164,6 @@ export interface PluginStatus {
   discord: DiscordRunnerStatus;
   presence: PresenceStatus;
   notifications: NotificationsStatus;
-  voice: VoiceStatus;
   has_steamgriddb_api_key?: boolean;
   settings: PluginSettings;
 }
@@ -196,8 +186,10 @@ export interface UpdateCheckResult {
   latest_version: string | null;
   tag_name: string | null;
   release_name: string | null;
+  prerelease?: boolean;
   release_url: string;
   download_url: string | null;
+  sha256_url?: string | null;
   asset_name: string | null;
   asset_size: number;
   update_available: boolean;

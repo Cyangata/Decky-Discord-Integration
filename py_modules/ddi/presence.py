@@ -380,8 +380,7 @@ class PresenceManager:
         Construct the exact Discord SET_ACTIVITY payload.
 
         Uses `type: 0` (Playing) and `status_display_type: 2` (DETAILS) so Discord
-        displays "Jugando {details}" (e.g., "Jugando Fields of Mistria en Bazzite"
-        or "Jugando Fields of Mistria") directly in the member list & profile.
+        displays the formatted application and platform label in member lists.
         """
         details, state = format_presence_texts(
             game_title=game.title,
@@ -427,15 +426,17 @@ class PresenceManager:
         return activity
 
     def preview(self, settings: PluginSettings) -> Dict[str, Any]:
-        """Return a live UI preview of how Rich Presence will appear to friends."""
-        sample_game = self._current_game or GameSession(
-            app_id="2142790",
-            title="Fields of Mistria",
-            is_steam_game=True,
-            started_at=int(time.time()),
+        """Return a live UI preview of the active app or Home Menu when idle."""
+        is_home_menu = self._current_game is None
+        home_title = "Home Menu" if settings.presence_preposition == "on" else "Menú de inicio"
+        active_app = self._current_game or GameSession(
+            app_id="",
+            title=home_title,
+            is_steam_game=False,
+            started_at=0,
         )
         details, state = format_presence_texts(
-            game_title=sample_game.title,
+            game_title=active_app.title,
             mode=settings.presence_mode,
             identity=self.identity,
             preposition=settings.presence_preposition,
@@ -446,14 +447,16 @@ class PresenceManager:
             icon_asset_mode=settings.icon_asset_mode,
             icon_base_url=settings.icon_base_url,
         )
-        prefix = "Jugando" if settings.presence_preposition == "en" else "Playing"
+        prefix = "Ejecutando" if settings.presence_preposition == "en" else "Running"
+        headline = home_title if is_home_menu else f"{prefix} {details}"
         return {
-            "is_sample": self._current_game is None,
-            "headline": f"{prefix} {details}",
+            "is_sample": is_home_menu,
+            "is_home_menu": is_home_menu,
+            "headline": headline,
             "details": details,
             "state": state,
-            "game_title": sample_game.title,
-            "app_id": sample_game.app_id,
+            "game_title": active_app.title,
+            "app_id": active_app.app_id,
             "platform_label": badge_label,
             "platform_icon_slug": badge_slug,
             "small_image": small_image,
@@ -735,6 +738,11 @@ class PresenceManager:
             "ipc_socket": self.ipc.socket_path,
             "discord_user": (
                 self.ipc.user_info.get("username")
+                if isinstance(self.ipc.user_info, dict)
+                else None
+            ),
+            "discord_display_name": (
+                (self.ipc.user_info.get("global_name") or self.ipc.user_info.get("username"))
                 if isinstance(self.ipc.user_info, dict)
                 else None
             ),
