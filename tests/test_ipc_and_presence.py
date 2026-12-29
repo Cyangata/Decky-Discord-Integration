@@ -378,6 +378,21 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 PUBLIC_FALLBACK_ICON_URLS["htpc"],
             )
 
+    async def test_non_steam_artwork_resolves_via_store_search_without_api_key(self) -> None:
+        from unittest.mock import patch
+
+        resolver = GameArtworkResolver(probe_urls=True)
+        expected = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/library_600x900.jpg"
+        with patch.object(resolver, "_query_steam_store_search", return_value=expected) as mock_search:
+            url = await resolver.resolve(
+                app_id="3200000001",
+                title="Hades (Heroic)",
+                is_steam_game=False,
+                steamgriddb_api_key="",
+            )
+            self.assertEqual(url, expected)
+            mock_search.assert_called_once_with("Hades (Heroic)")
+
 
 if __name__ == "__main__":
     unittest.main()

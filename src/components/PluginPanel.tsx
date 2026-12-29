@@ -234,7 +234,7 @@ export const PluginPanel: FC = () => {
    *    matches the active mode at window start) and clears "Cambiando...".
    */
   const handleSliderModeChange = (nextMode: LocalQuickMode) => {
-    if (!status || !status.settings.integration_enabled || status.session.is_desktop) {
+    if (!status || !status.settings.integration_enabled) {
       return;
     }
 
@@ -403,7 +403,7 @@ export const PluginPanel: FC = () => {
   const committedMode = getCommittedLocalMode();
   const displayedMode = pendingMode ?? committedMode;
   const displayedModeIdx = MODE_ORDER.indexOf(displayedMode);
-  const sliderDisabled = !integrationEnabled || isDesktopMode;
+  const sliderDisabled = !integrationEnabled;
 
   const discordLoggedIn = Boolean(
     status.accounts?.discord_logged_in ?? presence.discord_logged_in
@@ -441,7 +441,7 @@ export const PluginPanel: FC = () => {
   const cleanTag = sanitizeTagInput(settings.user_tag || "");
 
   const currentApp = presence.current_game;
-  const gameIconUrl = currentApp?.icon_url || "";
+  const gameIconUrl = currentApp?.local_icon_url || currentApp?.icon_url || "";
   const canShowGameArt = Boolean(
     settings.show_game_icon && gameIconUrl && gameIconUrl !== gameArtErrorUrl
   );
@@ -541,9 +541,10 @@ export const PluginPanel: FC = () => {
         </PanelSectionRow>
       </PanelSection>
 
-      {/* ESTADO */}
-      <PanelSection title={t("statusSectionTitle")}>
-        {/* Status row: dot -> username (ellipsis) -> optional pronouns pill -> optional tag pill */}
+      {/* ESTADO — tightened top gap below Apagar switch */}
+      <div style={{ marginTop: "-14px" }}>
+        <PanelSection title={t("statusSectionTitle")}>
+        {/* Status row: rounded square -> username (ellipsis) -> optional pronouns pill -> optional tag pill */}
         <PanelSectionRow>
           <div
             style={{
@@ -561,7 +562,7 @@ export const PluginPanel: FC = () => {
               style={{
                 width: "10px",
                 height: "10px",
-                borderRadius: "50%",
+                borderRadius: "2.5px",
                 background: modeDotColor,
                 flexShrink: 0,
               }}
@@ -921,7 +922,7 @@ export const PluginPanel: FC = () => {
           </PanelSectionRow>
         )}
 
-        {/* Mode description above slider */}
+        {/* Mode description above slider (justified) */}
         <PanelSectionRow>
           <div
             style={{
@@ -932,6 +933,7 @@ export const PluginPanel: FC = () => {
               fontSize: "11.5px",
               color: "var(--gpSystemLightGrey, #B5BAC1)",
               lineHeight: 1.4,
+              textAlign: "justify",
               opacity: sliderDisabled ? 0.5 : 1,
             }}
           >
@@ -939,34 +941,36 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
-        {/* 3-position slider (bottomSeparator="none" so no line cuts through the labels) */}
+        {/* 3-position slider aligned flush to the text box edges (thumb inset 8px, labels full width) */}
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
               maxWidth: "100%",
               boxSizing: "border-box",
-              padding: "0 4px",
+              padding: 0,
               opacity: sliderDisabled ? 0.45 : 1,
             }}
           >
-            <SliderField
-              value={displayedModeIdx >= 0 ? displayedModeIdx : 2}
-              min={0}
-              max={2}
-              step={1}
-              notchCount={3}
-              notchTicksVisible={true}
-              bottomSeparator="none"
-              disabled={sliderDisabled}
-              onChange={(val) => {
-                const idx = Math.max(0, Math.min(2, Math.round(val)));
-                const nextMode = MODE_ORDER[idx];
-                if (nextMode && nextMode !== displayedMode) {
-                  handleSliderModeChange(nextMode);
-                }
-              }}
-            />
+            <div style={{ width: "100%", boxSizing: "border-box", padding: "0 8px" }}>
+              <SliderField
+                value={displayedModeIdx >= 0 ? displayedModeIdx : 2}
+                min={0}
+                max={2}
+                step={1}
+                notchCount={3}
+                notchTicksVisible={true}
+                bottomSeparator="none"
+                disabled={sliderDisabled}
+                onChange={(val) => {
+                  const idx = Math.max(0, Math.min(2, Math.round(val)));
+                  const nextMode = MODE_ORDER[idx];
+                  if (nextMode && nextMode !== displayedMode) {
+                    handleSliderModeChange(nextMode);
+                  }
+                }}
+              />
+            </div>
             <div
               style={{
                 display: "grid",
@@ -1074,7 +1078,8 @@ export const PluginPanel: FC = () => {
             </div>
           </PanelSectionRow>
         )}
-      </PanelSection>
+        </PanelSection>
+      </div>
 
       {/* ACTUALIZACIONES — Installs if update available; 3 up-to-date presses reveal Advanced Options */}
       <PanelSection title={t("updatesSectionTitle")}>
@@ -1117,7 +1122,7 @@ export const PluginPanel: FC = () => {
                     ? updateInfo.update_available
                       ? t("updateAvailable", { version: updateInfo.latest_version || "" })
                       : t("upToDate", {
-                          version: updateInfo.latest_version || status.version,
+                          version: status.version,
                         })
                     : t("updateCheckError", { error: updateInfo?.error || "" })}
             </div>
@@ -1337,7 +1342,7 @@ export const PluginPanel: FC = () => {
         </>
       )}
 
-      {/* Exact legal notice + non-focusable touch/mouse-only version footer (Easter Egg) */}
+      {/* Exact legal notice (justified) + non-focusable touch/mouse-only version footer (Easter Egg) */}
       <PanelSection>
         <PanelSectionRow>
           <div
@@ -1345,7 +1350,7 @@ export const PluginPanel: FC = () => {
               width: "100%",
               maxWidth: "100%",
               boxSizing: "border-box",
-              textAlign: "center",
+              textAlign: "justify",
               fontSize: "10px",
               color: "var(--gpSystemLightGrey, #7E848E)",
               lineHeight: 1.45,

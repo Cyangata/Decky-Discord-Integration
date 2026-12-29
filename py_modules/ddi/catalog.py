@@ -45,10 +45,30 @@ def normalize_game_title(title: str) -> str:
 
 
 def _strip_demo_suffix(norm_title: str) -> str:
-    for suffix in (" demo", " trial", " prologue", " playtest", " beta"):
-        if norm_title.endswith(suffix):
-            return norm_title[: -len(suffix)].strip()
-    return norm_title
+    cleaned = norm_title
+    for prefix in ("heroic ", "lutris ", "bottles ", "epic ", "gog "):
+        if cleaned.startswith(prefix) and len(cleaned) > len(prefix) + 2:
+            cleaned = cleaned[len(prefix) :].strip()
+    for suffix in (
+        " demo",
+        " trial",
+        " prologue",
+        " playtest",
+        " beta",
+        " launcher",
+        " epic",
+        " epic games",
+        " gog",
+        " heroic",
+        " lutris",
+        " non steam",
+        " battle net",
+        " ubisoft connect",
+        " ea app",
+    ):
+        if cleaned.endswith(suffix) and len(cleaned) > len(suffix) + 1:
+            cleaned = cleaned[: -len(suffix)].strip()
+    return cleaned
 
 
 class DiscordAppCatalog:

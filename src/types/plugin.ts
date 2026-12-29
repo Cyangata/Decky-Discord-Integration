@@ -111,6 +111,7 @@ export interface GameSession {
   is_steam_game: boolean;
   started_at: number;
   icon_url: string | null;
+  local_icon_url?: string | null;
   source?: string;
 }
 

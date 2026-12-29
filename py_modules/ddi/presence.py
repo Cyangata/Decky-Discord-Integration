@@ -64,6 +64,7 @@ class GameSession:
     is_steam_game: bool = True
     started_at: int = 0
     icon_url: Optional[str] = None
+    local_icon_url: Optional[str] = None
     source: str = "steam_ui"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -130,6 +131,64 @@ class GameArtworkResolver:
                     return val
         except Exception as exc:
             self.logger.debug("Steam Store API artwork lookup failed for %s: %s", app_id, exc)
+        return None
+
+    def _query_steam_store_search(self, title: str) -> Optional[str]:
+        """
+        Zero-key public Steam Store search fallback for Non-Steam apps/shortcuts
+        (e.g. Epic/Heroic/GOG/Lutris games). Matches by normalized title and
+        returns the official Steam vertical library capsule or header image URL.
+        """
+        from .catalog import normalize_game_title, _strip_demo_suffix
+
+        clean_query = _strip_demo_suffix(normalize_game_title(title))
+        if not clean_query or len(clean_query) < 2:
+            return None
+        encoded = urllib.parse.quote(clean_query)
+        url = f"https://store.steampowered.com/api/storesearch/?term={encoded}&l=english&cc=US"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "DeckyDiscordIntegration/1.3.0"},
+        )
+        try:
+            with urllib.request.urlopen(
+                req, timeout=self.timeout, context=build_verified_ssl_context()
+            ) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            items = data.get("items") or []
+            if not isinstance(items, list) or not items:
+                return None
+
+            best_id: Optional[str] = None
+            for item in items[:5]:
+                if not isinstance(item, dict):
+                    continue
+                item_name = normalize_game_title(str(item.get("name") or ""))
+                item_id = str(item.get("id") or "").strip()
+                if not item_id.isdigit():
+                    continue
+                if item_name == clean_query or _strip_demo_suffix(item_name) == clean_query:
+                    best_id = item_id
+                    break
+            if best_id is None:
+                first_id = str(items[0].get("id") or "").strip()
+                first_name = normalize_game_title(str(items[0].get("name") or ""))
+                if first_id.isdigit() and (
+                    clean_query in first_name or first_name in clean_query
+                ):
+                    best_id = first_id
+            if not best_id:
+                return None
+
+            for tmpl in STEAM_CDN_TEMPLATES:
+                candidate = tmpl.format(app_id=best_id)
+                if self._head_ok(candidate):
+                    return candidate
+            tiny = items[0].get("tiny_image")
+            if isinstance(tiny, str) and is_safe_public_https_url(tiny):
+                return tiny
+        except Exception as exc:
+            self.logger.debug("Steam Store search artwork lookup failed for %s: %s", title, exc)
         return None
 
     def _query_steamgriddb(self, title: str, api_key: str) -> Optional[str]:
@@ -211,6 +270,11 @@ class GameArtworkResolver:
             # Even offline or if HEAD is blocked, Steam's header.jpg URL is still valid for Discord's proxy
             if resolved is None:
                 resolved = STEAM_CDN_TEMPLATES[1].format(app_id=app_id)
+
+        if resolved is None and not is_steam_game and self.probe_urls:
+            resolved = await asyncio.to_thread(self._query_steam_store_search, title)
+            if resolved is not None:
+                verified = True
 
         if resolved is None and steamgriddb_api_key:
             resolved = await asyncio.to_thread(
@@ -511,19 +575,42 @@ class PresenceManager:
         if self._current_game and self._current_game.app_id == app_id_str:
             started_at = self._current_game.started_at
             existing_icon = self._current_game.icon_url
+            existing_local_icon = self._current_game.local_icon_url
         else:
             started_at = int(time.time())
             existing_icon = None
+            existing_local_icon = None
 
-        icon_url = explicit_icon_url or existing_icon
+        # Separate local Steam CEF custom grid URLs (for QAM capsule) from public HTTPS URLs (for Discord)
+        local_icon_url = existing_local_icon
+        public_explicit_url: Optional[str] = None
+        if explicit_icon_url:
+            if is_safe_public_https_url(explicit_icon_url):
+                public_explicit_url = explicit_icon_url
+            elif explicit_icon_url.startswith(
+                ("https://steamloopback.host/", "/customimages/", "/assets/")
+            ):
+                local_icon_url = explicit_icon_url
+
+        icon_url = public_explicit_url or existing_icon
         if not icon_url and settings.show_game_icon:
-            icon_url = await self.artwork.resolve(
-                app_id=app_id_str,
-                title=clean_title,
-                is_steam_game=is_steam_game,
-                steamgriddb_api_key=settings.steamgriddb_api_key,
-            )
-            # Zero-config artwork fallback for Non-Steam apps via Discord's public catalog icon hash
+            # For Non-Steam apps, prefer Discord's official detectable icon hash first,
+            # then fall back to Steam Store public search / optional SteamGridDB.
+            if not is_steam_game and self.catalog is not None:
+                matched_cid, matched_src = await self.catalog.resolve_for_game(
+                    app_id_str, clean_title
+                )
+                if matched_src in ("catalog_steam_sku", "catalog_title"):
+                    icon_url = self.catalog.resolve_icon_url(matched_cid)
+
+            if not icon_url:
+                icon_url = await self.artwork.resolve(
+                    app_id=app_id_str,
+                    title=clean_title,
+                    is_steam_game=is_steam_game,
+                    steamgriddb_api_key=settings.steamgriddb_api_key,
+                )
+
             if not icon_url and self.catalog is not None:
                 matched_cid, matched_src = await self.catalog.resolve_for_game(
                     app_id_str, clean_title
@@ -537,6 +624,7 @@ class PresenceManager:
             is_steam_game=is_steam_game,
             started_at=started_at,
             icon_url=icon_url,
+            local_icon_url=local_icon_url,
             source=source,
         )
         return await self.sync(settings)

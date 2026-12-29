@@ -113,7 +113,10 @@ function readCurrentRunningGame(): TrackedGame | null {
     try {
       if (overview && typeof globals.appStore?.GetVerticalCapsuleURLForApp === "function") {
         const candidate = globals.appStore.GetVerticalCapsuleURLForApp(overview);
-        if (typeof candidate === "string" && candidate.startsWith("https://")) {
+        if (
+          typeof candidate === "string" &&
+          (candidate.startsWith("https://") || candidate.startsWith("/"))
+        ) {
           iconUrl = candidate;
         }
       }
