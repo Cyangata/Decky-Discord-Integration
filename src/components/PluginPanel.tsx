@@ -422,10 +422,14 @@ export const PluginPanel: FC = () => {
 
   const modeDescription =
     displayedMode === "active"
-      ? t("modeActiveDesc")
+      ? isDesktopMode
+        ? t("modeActiveDescDesktop")
+        : t("modeActiveDesc")
       : displayedMode === "dnd"
         ? t("modeDndDesc")
-        : t("modeHideAppDesc");
+        : isDesktopMode
+          ? t("modeHideAppDescDesktop")
+          : t("modeHideAppDesc");
 
   const displayUsername = !integrationEnabled
     ? t("discordDisabled")
@@ -976,7 +980,7 @@ export const PluginPanel: FC = () => {
                 display: "grid",
                 gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.85fr)",
                 columnGap: "8px",
-                marginTop: "-4px",
+                marginTop: "6px",
                 paddingBottom: "8px",
                 width: "100%",
                 boxSizing: "border-box",

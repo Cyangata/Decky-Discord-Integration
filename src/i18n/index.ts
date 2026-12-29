@@ -40,10 +40,14 @@ const ES_STRINGS = {
   modeActiveLabel: "ACTIVO",
   modeActiveDesc:
     "Recibirás notificaciones de mensajes y menciones, y se reportará la aplicación actual. No podrás contestar llamadas en este dispositivo.",
+  modeActiveDescDesktop:
+    "Recibirás notificaciones de mensajes y menciones, y se reportará la aplicación actual.",
   modeDndDesc:
     "Se reportará la aplicación actual. No recibirás notificaciones de mensajes ni de llamadas.",
   modeHideAppDesc:
     "Oculta la aplicación actual, pero seguirás recibiendo notificaciones de mensajes, menciones y llamadas. No podrás contestar llamadas en este dispositivo.",
+  modeHideAppDescDesktop:
+    "Oculta la aplicación actual, pero seguirás recibiendo notificaciones de mensajes, menciones y llamadas.",
 
   // Desktop mode banner
   desktopModeTitle: "Modo Escritorio ({desktopEnv})",
@@ -165,10 +169,14 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   modeActiveLabel: "ACTIVE",
   modeActiveDesc:
     "You will receive message and mention notifications, and the current application will be reported. You cannot answer calls on this device.",
+  modeActiveDescDesktop:
+    "You will receive message and mention notifications, and the current application will be reported.",
   modeDndDesc:
     "The current application will be reported. You will not receive message or call notifications.",
   modeHideAppDesc:
     "Hides the current application, while you still receive message, mention, and call notifications. You cannot answer calls on this device.",
+  modeHideAppDescDesktop:
+    "Hides the current application, while you still receive message, mention, and call notifications.",
 
   desktopModeTitle: "Desktop Mode ({desktopEnv})",
   desktopModeDiscordRunning:
