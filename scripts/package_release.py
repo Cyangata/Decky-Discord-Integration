@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import zipfile
@@ -10,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_FOLDER_NAME = "decky-discord-integration"
 RELEASES_DIR = ROOT / "releases"
 OUT_ZIP = RELEASES_DIR / "Decky Discord Integration.zip"
+OUT_SHA256 = RELEASES_DIR / "Decky Discord Integration.zip.sha256"
 
 INCLUDE_FILES = [
     "plugin.json",
@@ -61,7 +63,10 @@ def main() -> None:
                 file_count += 1
 
     size_kb = os.path.getsize(OUT_ZIP) / 1024.0
+    sha256_hex = hashlib.sha256(OUT_ZIP.read_bytes()).hexdigest().lower()
+    OUT_SHA256.write_text(f"{sha256_hex}  {OUT_ZIP.name}\n", encoding="utf-8")
     print(f"Created {OUT_ZIP} ({file_count} files, {size_kb:.1f} KiB)")
+    print(f"Created {OUT_SHA256} (sha256={sha256_hex})")
 
 
 if __name__ == "__main__":

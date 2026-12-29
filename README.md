@@ -5,13 +5,13 @@
 <h1 align="center">Decky Discord Integration</h1>
 
 <p align="center">
-  A Decky Loader plugin for <strong>SteamOS</strong> and <strong>Bazzite</strong> that runs Flatpak Discord headlessly in Steam Gaming Mode, reports the active game via Discord Rich Presence, and forwards Discord notifications as silent Steam toasts.
+  A Decky Loader plugin for <strong>SteamOS</strong>, <strong>Bazzite</strong>, <strong>CachyOS</strong>, and Linux systems with Flathub that runs Flatpak Discord headlessly in Steam Gaming Mode, reports the running application via Discord Rich Presence, and forwards Discord notifications as silent Steam toasts.
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.2.1-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.0--rc.1-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
-  <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite-blue" />
+  <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
 </p>
 
@@ -19,12 +19,39 @@
 
 ## Overview
 
-In Steam Gaming Mode (Gamescope), running desktop Discord normally either opens an unnavigable desktop window or requires manual workarounds in Desktop Mode. **Decky Discord Integration** handles that lifecycle inside Decky Loader without modifying the Discord client or requiring terminal configuration:
+In Steam Gaming Mode (Gamescope), launching desktop Discord normally opens an unnavigable desktop window on top of Steam. **Decky Discord Integration** manages Discord cleanly in the background inside Decky Loader without modifying Discord or requiring manual configuration:
 
-- Launches the official **Flatpak Discord** (`com.discordapp.Discord`, `PTB`, or `Canary`) inside an isolated headless display compositor so no Discord window ever renders on top of Steam.
-- Detects the currently running Steam or Non-Steam game and reports it over Discord's official **Local IPC** socket (`discord-ipc-0..9`) along with the game's cover art and a monochrome platform/distro badge.
-- Captures Discord desktop notifications over **D-Bus** and renders them as native, silent, non-interactive Steam Gaming Mode toasts.
-- Automatically stops only its own headless Discord instance when switching to **Desktop Mode** (KDE Plasma / GNOME) so you can use Discord normally on the desktop while Rich Presence stays active.
+- Runs the official **Flatpak Discord** (`com.discordapp.Discord`, `PTB`, or `Canary`) inside an isolated headless compositor so no Discord window ever renders in Gaming Mode.
+- Automatically installs Flatpak Discord from Flathub (`--user`) if missing, with disk-space verification, power-loss/reboot resume, and OSTree corruption repair.
+- Reports the running Steam or Non-Steam application over Discord's official **Local IPC** socket (`discord-ipc-0..9`) with cover art, elapsed time, and a monochrome platform/distro badge — while respecting Steam **Private** and **Hidden** applications by default.
+- Captures Discord desktop notifications over **D-Bus** and renders them as native, silent, non-interactive Steam toasts, locking down Discord's audio in Gaming Mode so ringtones and pings never interrupt gameplay.
+- Hands Discord back cleanly in **Desktop Mode** (KDE Plasma / GNOME), shutting down only its own headless wrapper while keeping Rich Presence active when you run Discord on the desktop.
+
+---
+
+## Quick Installation (One-Line Konsole Command)
+
+Open **Konsole** (or any terminal in Desktop Mode) and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Cyangata/Decky-Discord-Integration/main/scripts/install.sh | bash
+```
+
+To install a release candidate (`1.3.0-rc.1`), pass `--prerelease`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Cyangata/Decky-Discord-Integration/main/scripts/install.sh | bash -s -- --prerelease
+```
+
+What the installer does:
+1. Checks whether **Decky Loader** is installed. If missing, it runs `ujust setup-decky` on **Bazzite** or the official [SteamDeckHomebrew/decky-installer](https://github.com/SteamDeckHomebrew/decky-installer) on **SteamOS / CachyOS / Linux**.
+2. Downloads the latest verified `.zip` and `.sha256` from [GitHub Releases](https://github.com/Cyangata/Decky-Discord-Integration/releases) over TLS 1.2+ and verifies the **SHA-256 checksum** before extracting.
+3. Installs idempotently into `~/homebrew/plugins/decky-discord-integration` (preserving existing settings), requesting `sudo` interactively **only** when required and never storing passwords.
+
+### Manual Installation from GitHub Releases
+1. Download `Decky Discord Integration.zip` from the [**Releases**](https://github.com/Cyangata/Decky-Discord-Integration/releases) page.
+2. In Steam Gaming Mode, open **QAM → Decky → Settings → General** and enable **Developer Mode**.
+3. Open the **Developer** tab, choose **Install Plugin from ZIP**, select `Decky Discord Integration.zip`, and restart Steam.
 
 ---
 
@@ -32,7 +59,7 @@ In Steam Gaming Mode (Gamescope), running desktop Discord normally either opens 
 
 ```mermaid
 flowchart LR
-    Steam["Steam Gaming Mode\n(QAM + Game Events)"] --> Frontend["Decky Frontend\n(React / @decky/api)"]
+    Steam["Steam Gaming Mode / Desktop Big Picture\n(QAM + App Events + Private/Hidden State)"] --> Frontend["Decky Frontend\n(React / @decky/ui)"]
     Frontend <--> Backend["Python Backend\n(main.py + ddi/*)"]
 
     Backend --> Launcher["Headless Launcher\ngamescope --backend headless\n-> Xvfb -> Xwayland"]
@@ -46,118 +73,76 @@ flowchart LR
     Backend -- "ddi_notification\n(silent, non-interactive)" --> Frontend
 ```
 
-### Core Components
+### Core Modules
 
 | Module | Responsibility |
-| --- | --- |
-| `py_modules/ddi/launcher.py` | Discovers user/system Flatpak Discord installations, runs Discord inside an isolated headless compositor (`gamescope --backend headless`, falling back to `Xvfb` or `Xwayland`), passes `--talk-name=org.freedesktop.Notifications` and `NOTIFY_IGNORE_PORTAL=1`, and locks down Gaming Mode audio at the Flatpak sandbox level (`--nosocket=pulseaudio`, `--nofilesystem=xdg-run/pipewire-0`, `--mute-audio`, ALSA/SDL nulling) while leaving Desktop Mode untouched. |
-| `py_modules/ddi/session.py` | Distinguishes **Gaming Mode** (`gamescope-session`) from **Desktop Mode** (`plasmashell`, `kwin_wayland`, `gnome-shell`), tagging only the plugin's own wrapper (`DDI_HEADLESS_DISCORD=1`) so Desktop Mode handoff never kills a user-opened Discord window. |
-| `py_modules/ddi/steam_detector.py` | Fallback `/proc` and Steam `libraryfolders.vdf` / `appmanifest_*.acf` scanner that detects running games even if Steam UI frontend events were missed (e.g., launching a game right after boot), filtering out Proton and Steam Linux Runtime helper apps. |
-| `py_modules/ddi/catalog.py` & `presence.py` | Matches games against Discord's official `/api/v10/applications/detectable` catalog (cached on disk for 7 days) so Rich Presence works with **zero Client ID setup**. Resolves game artwork via Steam CDN / Steam Store API (with optional SteamGridDB fallback) and platform badges via `assets/icons/`. |
-| `py_modules/ddi/ipc.py` | Pure-Python asyncio client for Discord's local Unix socket IPC (`discord-ipc-0..9`), supporting Flatpak, native, and future Phoenix socket paths. |
-| `py_modules/ddi/notifications.py` | Pure-Python D-Bus wire-protocol bridge with two parallel channels: an owner connection (`org.freedesktop.Notifications` + virtual `org.kde.StatusNotifierWatcher` with `DO_NOT_QUEUE`) and a `BecomeMonitor` connection capturing both `Notify` and `org.freedesktop.portal.Notification.AddNotification`. |
-| `py_modules/ddi/tls.py` & `updater.py` | Cross-distro PEM CA bundle discovery for Decky Loader's PyInstaller OpenSSL runtime plus a hardened GitHub Releases self-updater (verified TLS 1.2+, strict host/redirect allowlisting, Zip-Slip/symlink/size guards, Python AST checks, and atomic updates). |
-| `src/utils/qamTab.tsx` & `src/components/PluginPanel.tsx` | Registers an optional dedicated Discord icon tab in Steam's Quick Access Menu sidebar via `@decky/api`'s `tabsHook`, provides local quick-mode controls, GitHub update checks/installs, and exposes per-module settings. |
+| :--- | :--- |
+| `py_modules/ddi/launcher.py` | Discovers user/system Flatpak Discord installations and Flathub availability (with PyInstaller `LD_LIBRARY_PATH` sanitization + filesystem fallback), launches Discord headlessly (`gamescope --backend headless` → `Xvfb` → `Xwayland`), and locks down Gaming Mode audio at the Flatpak sandbox level (`--nosocket=pulseaudio`, `--nofilesystem=xdg-run/pipewire-0`, `--mute-audio`, ALSA/SDL nulling). |
+| `py_modules/ddi/flatpak_installer.py` | Resilient Flathub `--user` installer with 600 MiB free-space check, persistent resume marker across reboots/power cuts, exponential retry backoff, `flatpak repair --user` on OSTree corruption, and clear guidance if Flathub is not configured. |
+| `py_modules/ddi/session.py` | Distinguishes **Gaming Mode** (`gamescope-session`) from **Desktop Mode** (`plasmashell`, `kwin_wayland`, `gnome-shell`), tagging only the plugin's own wrapper (`DDI_HEADLESS_DISCORD=1`) so Desktop Mode never closes a user-launched Discord window. |
+| `py_modules/ddi/steam_detector.py` | Fallback `/proc` + Steam `libraryfolders.vdf` / `appmanifest_*.acf` detector, Steam account login check (`loginusers.vdf`), and local hidden-app parser (`cloud-storage-namespace-1.json` + `sharedconfig.vdf`). |
+| `py_modules/ddi/catalog.py` & `presence.py` | Matches apps against Discord's official `/api/v10/applications/detectable` catalog (7-day disk cache) for zero-config Rich Presence, resolves Steam & zero-key Non-Steam artwork (Discord catalog icon → Steam Store search → optional SteamGridDB), builds official Discord CDN avatar URLs from `READY`, and suppresses private/hidden Steam apps when enabled. |
+| `py_modules/ddi/ipc.py` | Pure-Python asyncio client for Discord's local Unix socket IPC (`discord-ipc-0..9`), supporting Flatpak, native, and Discord Phoenix socket paths. |
+| `py_modules/ddi/notifications.py` | Pure-Python D-Bus bridge combining an owner connection (`org.freedesktop.Notifications` + `org.kde.StatusNotifierWatcher`) with `BecomeMonitor` for `Notify` and `org.freedesktop.portal.Notification.AddNotification`. |
+| `py_modules/ddi/tls.py` & `updater.py` | Cross-distro PEM CA bundle discovery for Decky's PyInstaller runtime plus a hardened GitHub Releases self-updater with **mandatory SHA-256 verification**, SemVer 2.0.0 pre-release support, ZIP/AST/manifest validation, obsolete file cleanup, and transactional rollback. |
+| `src/components/PluginPanel.tsx` & `src/i18n/index.ts` | Native `@decky/ui` QAM panel (Spanish & English, theme-compatible with CSS Loader), 3-mode local slider with 5.5 s non-resetting debounce window, Discord avatar + username (with Streamer Mode), Steam/Discord login alerts, and hidden Advanced Options. |
 
 ---
 
-## Features (v1.2.1)
+## Features (v1.3.0-rc.1)
 
-### 1. Headless Background Discord
-- Automatically detects Flatpak Discord installed via **Discover** (SteamOS) or **Bazaar** (Bazzite).
-- Displays live RAM usage (MB) and allows starting or stopping background Discord at any time.
-- Automatically pauses background management and closes the headless instance when switching to Desktop Mode.
+### 1. Native QAM Interface & Privacy Controls
+- **Master switch** (*Turn off* / *Turn on*) controlling the entire integration.
+- **Live application card:** full `2:3` Steam capsule (or monochrome gamepad fallback), monochrome platform badge in the bottom-right corner, your Discord avatar & handle (hideable via **Streamer Mode**), optional local-only pronouns and 4-letter personal tag, and live elapsed timer.
+- **3-mode local slider** (*Hide App* | *Do Not Disturb* | *Active*, default *Active*) with a fixed 5.5 s non-resetting debounce window and a clear notice that it does not alter your global Discord account status.
+- **Steam Private & Hidden app protection (enabled by default):** automatically detects applications marked as **Private** (`appStore.BIsAppPrivate`) or **Hidden** (`collectionStore.BIsHidden` + local Steam userdata) and suppresses them from Discord and the QAM unless you explicitly disable *Hide private or hidden applications* in Advanced Options.
+- **Account & environment alerts:** non-looping notifications and QAM banners when no Steam account is signed in, when Discord requires first-time sign-in in Desktop Mode, or when Flathub is missing.
+- **Hidden Advanced Options:** revealed by pressing **Update** three times when already up to date (when an update is available, **Update** installs it directly).
 
 ### 2. Discord Rich Presence by Distro or Device
-Formats your Discord activity using `status_display_type: 2` (`DETAILS`) with five selectable modes:
-- **Linux Distro (auto-detected):** e.g. `Running Sample App on Bazzite` / `Ejecutando Sample App en Bazzite`
-- **Steam Deck:** `Playing {game} on Steam Deck`
-- **Steam Machine:** `Playing {game} on Steam Machine`
-- **HTPC:** `Playing {game} on HTPC`
-- **Game title only:** `Playing {game}`
-
-Includes original monochrome platform icons bundled in `assets/icons/`:
+- Supports auto-detected Linux distro, **SteamOS**, **Bazzite**, **Steam Deck**, **Steam Machine**, **HTPC**, **Linux**, or **Application name only** — without repeating the application title.
+- Bundles original monochrome platform badges (`assets/icons/`):
 
 | Bazzite | SteamOS | Steam Deck | Steam Machine | HTPC | Linux |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | <img src="assets/icons/bazzite.svg" alt="Bazzite icon" width="44" /> | <img src="assets/icons/steamos.svg" alt="SteamOS icon" width="44" /> | <img src="assets/icons/steam-deck.svg" alt="Steam Deck icon" width="44" /> | <img src="assets/icons/steam-machine.svg" alt="Steam Machine icon" width="44" /> | <img src="assets/icons/htpc.svg" alt="HTPC icon" width="44" /> | <img src="assets/icons/linux.svg" alt="Linux icon" width="44" /> |
 
-> **Zero-config by default:** You do not need to create an application in the Discord Developer Portal. A custom **Discord Application Client ID** remains available as an optional secondary setting under *Advanced Settings* and can be disabled or cleared at any time.
-
-### 3. Silent Gaming Mode Notifications & Call Detection
-- Forwards Discord DMs and server mentions as native Steam toasts (`playSound: false`, `onClick` disabled so pressing **A** never opens desktop Discord).
-- Strips markup and truncates long messages cleanly to prevent breaking Steam's toast layout.
-- Detects incoming private or group calls across multiple languages and displays a dedicated notice reminding you that calls cannot be answered in Gaming Mode and to check Discord on mobile or Desktop Mode.
-- Blocks Discord audio completely in Gaming Mode at the Flatpak sandbox level (PulseAudio/PipeWire sockets removed + `--mute-audio` + ALSA/SDL disabled) so incoming call ringtones and notification sounds never interrupt gameplay, while Desktop Mode keeps full normal audio.
-
-### 4. Dedicated QAM Tab & Local Quick-Mode Controls
-- Adds a dedicated Discord tab icon directly in Steam's QAM sidebar (toggleable in settings).
-- Provides four **local** quick-mode buttons at the top of the panel:
-  - **Active** — Background Discord, Rich Presence, and Gaming Mode notifications enabled.
-  - **Do Not Disturb (Local)** — Pauses Steam toast notifications while keeping Rich Presence active.
-  - **Hide Game (Local)** — Pauses Rich Presence while keeping notifications active.
-  - **Disconnect** — Stops background Discord to free RAM.
-- *Note:* These buttons control local plugin behavior only. They do not alter your global Discord account status (*Online / Idle / DND / Invisible*), because Discord does not provide an official local IPC API for account status changes and this plugin never reads user tokens or modifies the Discord client.
-
-### 5. Handheld Resilience
-- Recovers automatically after **suspend/resume** (`S3`/`s2idle`), **Wi-Fi dropouts**, **fast boot + immediate game launch**, and **multi-hour sessions** with bounded memory caches and periodic `SET_ACTIVITY` keepalives.
+### 3. Silent Gaming Mode Notifications & Handheld Resilience
+- Forwards Discord DMs, server mentions, and call alerts as silent, non-interactive Steam toasts while blocking Discord audio in Gaming Mode.
+- Recovers automatically after **suspend/resume** (`S3`/`s2idle`), **Wi-Fi dropouts**, **fast boot + immediate app launch**, and **multi-hour sessions**.
 
 ---
 
-## Requirements & Installation
+## Security & Discord Phoenix Compatibility
 
-### Requirements
-1. **SteamOS** or **Bazzite** with **Decky Loader** installed.
-2. **Discord (Flatpak)** installed from **Discover** (SteamOS) or **Bazaar** (Bazzite).
-3. Sign in to Discord once in **Desktop Mode**, and make sure your Discord account is not set to *Do Not Disturb* if you want desktop notifications forwarded.
-
-### Installing from GitHub Releases
-1. Download `Decky Discord Integration.zip` from the [**Releases**](https://github.com/Cyangata/Decky-Discord-Integration/releases) page.
-2. In Steam Gaming Mode, open the **QAM** → **Decky** → **Settings** (gear icon) → **General** → enable **Developer Mode**.
-3. Open the **Developer** tab, select **Install Plugin from ZIP**, and pick `Decky Discord Integration.zip`.
-4. **Restart Steam** after installing, reinstalling, or updating so Steam reloads the Quick Access Menu cleanly without cached tab icons.
-
-### Built-in GitHub Updater
-Once installed, you can check for and install future stable releases directly from **Section 5 (Actualizaciones)** inside the Discord QAM panel. Updates are fetched exclusively from `Cyangata/Decky-Discord-Integration` over verified TLS 1.2+ using system CA certificates across Bazzite, SteamOS, Fedora, Arch, and Debian/Ubuntu.
-
----
-
-## Security & Discord ToS Notes
-
-For the full security model, threat analysis, and vulnerability disclosure instructions, see [SECURITY.md](SECURITY.md).
-
-- **No root privileges:** `plugin.json` sets `"flags": []`; the backend runs strictly as the normal session user.
-- **No client modification or token access:** The plugin never injects code into Electron, never opens remote debugging ports, and never reads Discord auth tokens.
-- **Minimal Flatpak bus exposure:** Only `org.freedesktop.Notifications` and `org.kde.StatusNotifierWatcher` are passed to `flatpak run`; the Flatpak filesystem and privileged portals remain sandboxed.
-- **Strict input boundaries:** Notification text is rendered as plain React text (auto-escaped), D-Bus frame sizes are bounded, external image URLs enforce public HTTPS (blocking loopback/LAN SSRF), IPC socket overrides are path-allowlisted, and `settings.json` is written atomically with `0600` permissions.
-
----
-
-## Discord Phoenix Compatibility
-
-Because the plugin relies only on external OS interfaces (**Gamescope headless**, **Discord Local IPC**, **D-Bus / XDG Notification Portal**, and **PipeWire/PulseAudio**) rather than Electron internals, it is architected to remain compatible with **Discord Phoenix** (Rust + GPUI + Wayland). See [docs/FEASIBILITY_AND_PHOENIX.md](docs/FEASIBILITY_AND_PHOENIX.md) for the technical breakdown.
+- **Security:** See [SECURITY.md](SECURITY.md) for the full threat model, non-root permissions (`"flags": []`), mandatory SHA-256 verification, and vulnerability reporting instructions.
+- **Discord Phoenix:** Because the plugin uses only external OS interfaces (Gamescope headless, Discord Local IPC, D-Bus / XDG Portal, PipeWire/PulseAudio) rather than Electron internals, it is architected to remain compatible with **Discord Phoenix** (Rust + GPUI + Wayland). See [docs/FEASIBILITY_AND_PHOENIX.md](docs/FEASIBILITY_AND_PHOENIX.md).
 
 ---
 
 ## Changelog
 
+### v1.3.0-rc.1
+- **Steam Private & Hidden App Protection (enabled by default):** Detects Steam Private (`BIsAppPrivate`) and Hidden (`BIsHidden` + local Steam userdata fallback) apps and prevents them from being reported to Discord or shown in the QAM; configurable via *Hide private or hidden applications* in Advanced Options.
+- **Redesigned Native `@decky/ui` QAM Interface:** Full Spanish/English localization (`src/i18n/index.ts`), bold header, *Turn off*/*Turn on* master switch, full `2:3` Steam capsule with monochrome platform badge, Discord profile avatar + username handle with **Streamer Mode**, optional local-only pronouns and 4-letter tag, 3-mode local slider (*Hide App* | *Do Not Disturb* | *Active*) with a 5.5 s non-resetting debounce window, and Desktop Mode status banner.
+- **Hidden Advanced Options & New Easter Egg:** Pressing **Update** installs available updates directly; pressing **Update** 3 times while up to date unlocks Advanced Options. Touching or clicking the version footer triggers the GalaxiaGata Easter Egg (non-focusable with gamepad/keyboard). Deprecated the unstable custom QAM sidebar tab.
+- **Rich Presence & Non-Steam Artwork:** Fixed duplicated titles, converted all icon assets to 8-bit `512×512` RGBA PNGs, redesigned `steam-deck`, `htpc`, `discord-mark`, and added `project-gamepad` fallback artwork, plus zero-key Non-Steam cover resolution (Discord catalog icon → Steam Store public search → Steam custom grid cover).
+- **Flatpak / Flathub Detection & Resilient Installer:** Stripped Decky PyInstaller `LD_LIBRARY_PATH` from host `flatpak` calls with filesystem fallback, added disk-space checks, persistent power-loss resume marker, Flathub missing detection, and Steam/Discord login alerts.
+- **Hardened Self-Updater & One-Line Installer:** Mandatory `.sha256` verification, SemVer 2.0.0 pre-release channel support, automatic cleanup of obsolete runtime files with rollback, non-blocking background settings reconciliation (fixing GamepadUI dropdown freezes), one-time `auto_start_discord` migration from v1.2.1, and `scripts/install.sh` one-line Konsole installer.
+
 ### v1.2.1
-- Fixed non-root self-updater `[Errno 13] Permission denied` when a release adds new root-level documentation files (such as `SECURITY.md`) inside Decky Loader's root-owned plugin folder, and added full transactional rollback on write failures.
-- Added a resilient Flatpak Discord auto-installer (`py_modules/ddi/flatpak_installer.py`) that automatically installs `com.discordapp.Discord` from Flathub (`--user`) if missing, resumes interrupted/slow OSTree downloads recursively, and runs `flatpak repair --user` if corruption is detected.
-- Polished QAM UI margins, header (`Discord Integration` with monochrome project gamepad icon), live game cover art + platform badge overlay in the preview card, optional RAM display toggle (disabled by default in Advanced Options), and clean monochrome transparent gamepad icon for the easter egg toast.
+- Fixed non-root self-updater permission handling for root-level documentation files and added transactional rollback on write failures.
+- Added resilient Flatpak Discord auto-installer (`py_modules/ddi/flatpak_installer.py`) with OSTree repair and retries.
+- Polished QAM margins, live cover art preview, and monochrome toast icon.
 
 ### v1.2.0
-- Redesigned the QAM interface with a Discord-integrated live status card (`ESTADO EN VIVO`), 4-position local status slider (`ACTIVO`, `NO MOLESTAR`, `OCULTAR JUEGO`, `DESCONECTAR`), collapsible advanced options drawer, and clean updater footer.
-- Fixed Steam Gaming Mode toast icon clipping and sizing across stock SteamOS and CSS Loader themes using full-bleed `overflow: hidden` toast styling across all Steam CEF windows.
-- Redesigned the monochrome `steam-deck` icon (`assets/icons/steam-deck.svg` & `.png`, plus QAM preview) into a centered, larger minimalist Steam Deck emblem matching `steamos.svg`.
-- Added [SECURITY.md](SECURITY.md) documenting the security model and vulnerability disclosure policy.
-- Added the 3-press updater easter egg with the project gamepad emblem toast and integrated GamepadUI browser navigation.
+- Redesigned QAM interface with live status card, local status slider, and collapsible advanced options.
+- Fixed Steam Gaming Mode toast icon clipping across stock SteamOS and CSS Loader themes.
+- Redesigned monochrome `steam-deck` icon.
 
 ### v1.1.0
-- Added a built-in GitHub Releases self-updater with verified TLS 1.2+ across distros (Bazzite/Fedora, SteamOS/Arch, Debian/Ubuntu), strict ZIP/AST/manifest validation, and SemVer fallback parsing from release titles.
-- Upgraded Gaming Mode audio suppression to a 4-layer Flatpak sandbox lockdown (`--nosocket=pulseaudio`, `--nofilesystem=xdg-run/pipewire-0`, ALSA/SDL nulling, and `--mute-audio`) so Discord never plays ringtones or sounds in Gaming Mode while keeping Desktop Mode audio untouched.
-- Removed the placeholder Voice Channels TBA UI section since Discord does not provide an open, ToS-compliant local API for voice/call joining.
-- Unified verified TLS context handling across Discord's detectable games catalog and artwork lookups.
+- Added built-in GitHub Releases self-updater with verified cross-distro TLS 1.2+ and ZIP/AST/manifest validation.
+- Upgraded Gaming Mode audio suppression to a 4-layer Flatpak sandbox lockdown.
 
 ---
 
@@ -176,7 +161,7 @@ npm run test:backend
 npm run typecheck
 npm run build
 
-# Build releases/Decky Discord Integration.zip
+# Build releases/Decky Discord Integration.zip and .sha256
 npm run package
 ```
 
@@ -186,4 +171,4 @@ npm run package
 
 Licensed under the **MIT License** — see [LICENSE](LICENSE).
 
-*Trademark notice:* Discord is a registered trademark of Discord Inc. Steam, SteamOS, Steam Deck, and Steam Machine are registered trademarks of Valve Corporation. This is an independent, community-maintained open-source project with no official affiliation with either company.
+*This software is open source (MIT) and has no affiliation with Discord Inc., Decky Loader, or Valve Corporation. It does not inject code into the official Discord client or read session tokens.*

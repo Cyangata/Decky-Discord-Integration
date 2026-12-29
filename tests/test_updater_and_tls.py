@@ -399,6 +399,25 @@ class TestFlatpakInstaller(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inst_low_disk.get_status()["state"], "error")
         self.assertIn("600 MB", res_low["error"])
 
+    def test_install_staged_update_cleans_obsolete_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "installed"
+            staging = root / "staging"
+            (target / "py_modules" / "ddi").mkdir(parents=True)
+            (target / "plugin.json").write_text(
+                json.dumps({"name": "Decky Discord Integration", "api_version": 1, "flags": []}),
+                encoding="utf-8",
+            )
+            obsolete = target / "py_modules" / "ddi" / "voice.py"
+            obsolete.write_text("# legacy obsolete file\n", encoding="utf-8")
+
+            zip_bytes = _make_valid_update_zip(version="1.3.0-rc.1")
+            staged_root, ver = validate_and_extract_update_zip(zip_bytes, staging)
+            self.assertEqual(ver, "1.3.0-rc.1")
+            install_staged_update(staged_root, target)
+            self.assertFalse(obsolete.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -76,7 +76,7 @@ class TestSteamDetector(unittest.TestCase):
             with open(os.path.join(proc, "501", "environ"), "wb") as fh:
                 fh.write(b"SteamAppId=2142790\x00HOME=/home/deck\x00")
             with open(os.path.join(proc, "501", "cmdline"), "wb") as fh:
-                fh.write(b"/games/FieldsOfMistria.exe\x00")
+                fh.write(b"/games/SampleApp.exe\x00")
 
             detector = SteamProcessDetector(user_home=home, proc_root=proc)
             detected = detector.detect_running_game()

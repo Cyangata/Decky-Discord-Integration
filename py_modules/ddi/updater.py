@@ -385,6 +385,11 @@ def _write_file_safely(dest_path: Path, data: bytes) -> None:
 
 NON_RUNTIME_ROOT_DOCS = frozenset({"SECURITY.md", "README.md", "LICENSE", "CHANGELOG.md"})
 
+# Obsolete runtime files removed in newer versions; cleaned up atomically with rollback
+OBSOLETE_RUNTIME_FILES = (
+    "py_modules/ddi/voice.py",
+)
+
 
 def install_staged_update(
     staged_plugin_dir: Path,
@@ -480,6 +485,22 @@ def install_staged_update(
                     )
                     continue
                 raise
+
+        # Remove obsolete runtime files from older releases if not present in the new staging tree
+        for rel_obs in OBSOLETE_RUNTIME_FILES:
+            if (staged_plugin_dir / rel_obs).exists():
+                continue
+            obs_path = (target_root / rel_obs).resolve()
+            if target_root not in obs_path.parents:
+                continue
+            if obs_path.is_file() and not obs_path.is_symlink():
+                try:
+                    obs_bytes = obs_path.read_bytes()
+                    obs_path.unlink()
+                    rollback_originals.append((obs_path, obs_bytes))
+                    log.info("Removed obsolete runtime file %s", rel_obs)
+                except OSError as exc:
+                    log.debug("Could not remove obsolete file %s: %s", rel_obs, exc)
     except Exception:
         # Atomic rollback: restore previous files and clean up newly created files
         for created_path in reversed(rollback_created):
