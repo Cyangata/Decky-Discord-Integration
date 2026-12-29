@@ -10,6 +10,7 @@ and microSD cards on both SteamOS and Bazzite.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import os
 import re
 import time
@@ -17,6 +18,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 MAX_TITLE_CACHE_ENTRIES = 256
 LIBRARY_CACHE_TTL_SEC = 60.0
+HIDDEN_APPS_CACHE_TTL_SEC = 15.0
 
 
 # Steam runtime/compatibility tool AppIDs that should never be reported as a game
@@ -95,6 +97,61 @@ def parse_appmanifest_name(content: str) -> Optional[str]:
     return name or None
 
 
+def parse_hidden_apps_from_cloud_storage(content: str) -> Set[str]:
+    """
+    Extract hidden Steam AppIDs from Steam's local
+    `userdata/<uid>/config/cloudstorage/cloud-storage-namespace-1.json`
+    under key `user-collections.hidden` (`added` minus `removed`).
+    """
+    hidden: Set[str] = set()
+    try:
+        data = json.loads(content)
+    except (ValueError, TypeError):
+        return hidden
+    if not isinstance(data, list):
+        return hidden
+    for entry in data:
+        if not isinstance(entry, list) or len(entry) < 2:
+            continue
+        if entry[0] != "user-collections.hidden":
+            continue
+        meta = entry[1]
+        if not isinstance(meta, dict):
+            continue
+        raw_val = meta.get("value")
+        if not isinstance(raw_val, str) or not raw_val:
+            continue
+        try:
+            col = json.loads(raw_val)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(col, dict):
+            continue
+        added = col.get("added") or []
+        removed = {str(x) for x in (col.get("removed") or []) if str(x).isdigit()}
+        if isinstance(added, list):
+            for aid in added:
+                s = str(aid).strip()
+                if s.isdigit() and s not in removed:
+                    hidden.add(s)
+    return hidden
+
+
+def parse_hidden_apps_from_sharedconfig(content: str) -> Set[str]:
+    """
+    Extract hidden Steam AppIDs from legacy `sharedconfig.vdf` entries where
+    an app block contains `"Hidden" "1"`.
+    """
+    hidden: Set[str] = set()
+    # Match `"<appid>" { ... "Hidden" "1" ... }` blocks safely without nested backtracking
+    for match in re.finditer(r'"(\d+)"\s*\{([^{}]*)\}', content, flags=re.DOTALL):
+        aid = match.group(1)
+        body = match.group(2)
+        if re.search(r'"Hidden"\s+"1"', body, flags=re.IGNORECASE):
+            hidden.add(aid)
+    return hidden
+
+
 class SteamProcessDetector:
     """Detects active Steam games directly from Linux /proc and local Steam manifests."""
 
@@ -108,6 +165,86 @@ class SteamProcessDetector:
         self._title_cache: Dict[str, str] = {}
         self._libs_cache: Optional[List[str]] = None
         self._libs_cache_ts: float = 0.0
+        self._hidden_cache: Set[str] = set()
+        self._hidden_cache_ts: float = 0.0
+
+    def _steam_userdata_dirs(self) -> List[str]:
+        roots = (
+            os.path.join(self.user_home, ".local", "share", "Steam", "userdata"),
+            os.path.join(self.user_home, ".steam", "steam", "userdata"),
+            os.path.join(
+                self.user_home,
+                ".var",
+                "app",
+                "com.valvesoftware.Steam",
+                ".local",
+                "share",
+                "Steam",
+                "userdata",
+            ),
+        )
+        dirs: List[str] = []
+        seen: Set[str] = set()
+        for root in roots:
+            if not os.path.isdir(root):
+                continue
+            real_root = os.path.realpath(root)
+            if real_root in seen:
+                continue
+            seen.add(real_root)
+            try:
+                for entry in os.listdir(root):
+                    if entry.isdigit():
+                        uid_dir = os.path.join(root, entry)
+                        if os.path.isdir(uid_dir):
+                            dirs.append(uid_dir)
+            except OSError:
+                continue
+        return dirs
+
+    def load_hidden_app_ids(self, force_refresh: bool = False) -> Set[str]:
+        """
+        Read locally cached hidden Steam AppIDs from `cloud-storage-namespace-1.json`
+        and legacy `sharedconfig.vdf` across all local Steam userdata profiles.
+        """
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and self._hidden_cache_ts > 0.0
+            and (now - self._hidden_cache_ts) < HIDDEN_APPS_CACHE_TTL_SEC
+        ):
+            return set(self._hidden_cache)
+
+        found: Set[str] = set()
+        for uid_dir in self._steam_userdata_dirs():
+            cloud_path = os.path.join(
+                uid_dir, "config", "cloudstorage", "cloud-storage-namespace-1.json"
+            )
+            if os.path.isfile(cloud_path):
+                try:
+                    with open(cloud_path, "r", encoding="utf-8", errors="replace") as fh:
+                        found.update(parse_hidden_apps_from_cloud_storage(fh.read()))
+                except OSError:
+                    pass
+
+            shared_path = os.path.join(uid_dir, "7", "remote", "sharedconfig.vdf")
+            if os.path.isfile(shared_path):
+                try:
+                    with open(shared_path, "r", encoding="utf-8", errors="replace") as fh:
+                        found.update(parse_hidden_apps_from_sharedconfig(fh.read()))
+                except OSError:
+                    pass
+
+        self._hidden_cache = found
+        self._hidden_cache_ts = now
+        return set(found)
+
+    def is_app_hidden(self, app_id: str) -> bool:
+        """Return True if `app_id` is marked hidden in local Steam userdata."""
+        aid = str(app_id or "").strip()
+        if not aid:
+            return False
+        return aid in self.load_hidden_app_ids()
 
     def detect_steam_logged_in(self) -> Optional[bool]:
         """

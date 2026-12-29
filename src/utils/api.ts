@@ -25,7 +25,7 @@ export const apiStopDiscord = callable<
 export const apiReconnectIpc = callable<[], { ok: boolean }>("reconnect_ipc");
 
 export const apiReportRunningGame = callable<
-  [app_id: string, title: string, is_steam_game: boolean, icon_url?: string],
+  [app_id: string, title: string, is_steam_game: boolean, icon_url?: string, is_private?: boolean],
   { ok: boolean }
 >("report_running_game");
 

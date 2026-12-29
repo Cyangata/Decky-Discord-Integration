@@ -66,6 +66,7 @@ class GameSession:
     icon_url: Optional[str] = None
     local_icon_url: Optional[str] = None
     source: str = "steam_ui"
+    is_private: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -541,11 +542,24 @@ class PresenceManager:
 
         return activity
 
+    def _visible_game(self, settings: PluginSettings) -> Optional[GameSession]:
+        """
+        Return the active game only if it is allowed to be reported/displayed.
+        Steam apps marked as Private or Hidden are suppressed when
+        `settings.hide_private_apps` is enabled (default True).
+        """
+        if self._current_game is None:
+            return None
+        if settings.hide_private_apps and self._current_game.is_private:
+            return None
+        return self._current_game
+
     def preview(self, settings: PluginSettings) -> Dict[str, Any]:
         """Return a live UI preview of the active app or Home Menu when idle."""
-        is_home_menu = self._current_game is None
+        visible_game = self._visible_game(settings)
+        is_home_menu = visible_game is None
         home_title = "Home Menu" if settings.presence_preposition == "on" else "Menú de inicio"
-        active_app = self._current_game or GameSession(
+        active_app = visible_game or GameSession(
             app_id="",
             title=home_title,
             is_steam_game=False,
@@ -586,6 +600,7 @@ class PresenceManager:
         settings: PluginSettings,
         explicit_icon_url: Optional[str] = None,
         source: str = "steam_ui",
+        is_private: bool = False,
     ) -> bool:
         app_id_str = str(app_id).strip()
         clean_title = (title or "").strip()
@@ -614,7 +629,8 @@ class PresenceManager:
                 local_icon_url = explicit_icon_url
 
         icon_url = public_explicit_url or existing_icon
-        if not icon_url and settings.show_game_icon:
+        # Avoid outbound artwork lookups while the app is suppressed as private/hidden
+        if not icon_url and settings.show_game_icon and not (is_private and settings.hide_private_apps):
             # For Non-Steam apps, prefer Discord's official detectable icon hash first,
             # then fall back to Steam Store public search / optional SteamGridDB.
             if not is_steam_game and self.catalog is not None:
@@ -647,6 +663,7 @@ class PresenceManager:
             icon_url=icon_url,
             local_icon_url=local_icon_url,
             source=source,
+            is_private=bool(is_private),
         )
         return await self.sync(settings)
 
@@ -680,8 +697,9 @@ class PresenceManager:
         async with self._sync_lock:
             if not settings.presence_enabled:
                 return False
+            visible_game = self._visible_game(settings)
             target_cid, source = await self._resolve_target_client_id(
-                settings, self._current_game
+                settings, visible_game
             )
             if self.ipc.update_config(target_cid, settings.custom_ipc_socket_path):
                 await self.ipc.close()
@@ -784,7 +802,8 @@ class PresenceManager:
                 self._last_error = None
                 return True
 
-            if self._current_game is None:
+            visible_game = self._visible_game(settings)
+            if visible_game is None:
                 if settings.report_home_menu:
                     home_title = (
                         "Home Menu" if settings.presence_preposition == "on" else "Menú de inicio"
@@ -854,7 +873,7 @@ class PresenceManager:
                 return True
 
             target_cid, cid_source = await self._resolve_target_client_id(
-                settings, self._current_game
+                settings, visible_game
             )
             if self.ipc.update_config(target_cid, settings.custom_ipc_socket_path):
                 # Clear activity on previous game's App ID before switching IPC handshake
@@ -874,7 +893,7 @@ class PresenceManager:
                 if not connected and cid_source == "custom_client_id":
                     # Automatic fallback from deleted/invalid custom Client ID to official catalog
                     fb_cid, fb_source = await self._resolve_target_client_id(
-                        settings, self._current_game, force_primary=True
+                        settings, visible_game, force_primary=True
                     )
                     self.ipc.update_config(fb_cid, settings.custom_ipc_socket_path)
                     connected = await self.ipc.connect()
@@ -905,9 +924,9 @@ class PresenceManager:
             )
 
             payload = self.build_activity_payload(
-                self._current_game,
+                visible_game,
                 settings,
-                self._current_game.icon_url,
+                visible_game.icon_url,
                 resolved_small_image=resolved_small,
             )
             self._last_payload = payload
@@ -960,6 +979,7 @@ class PresenceManager:
         username = user_info.get("username") if user_info else None
         display_name = (user_info.get("global_name") or username) if user_info else None
         discord_logged_in = bool(self.ipc.connected and (username or display_name))
+        visible_game = self._visible_game(settings)
         return {
             "enabled": settings.presence_enabled,
             "needs_client_id": False,
@@ -974,7 +994,7 @@ class PresenceManager:
             "discord_user": username,
             "discord_display_name": display_name,
             "discord_avatar_url": build_discord_avatar_url(user_info) if discord_logged_in else None,
-            "current_game": self._current_game.to_dict() if self._current_game else None,
+            "current_game": visible_game.to_dict() if visible_game else None,
             "current_activity": self._current_activity,
             "last_discord_assets": self._last_discord_assets,
             "last_sync_ok": self._last_sync_ok,

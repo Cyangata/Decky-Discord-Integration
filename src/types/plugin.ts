@@ -29,6 +29,7 @@ export interface PluginSettings {
   presence_mode: PresenceMode;
   presence_preposition: PresencePreposition;
   report_home_menu: boolean;
+  hide_private_apps: boolean;
   streamer_mode: boolean;
   user_pronouns: string;
   user_tag: string;

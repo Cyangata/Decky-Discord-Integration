@@ -406,6 +406,98 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(default_url.startswith("https://cdn.discordapp.com/embed/avatars/"))
         self.assertIsNone(build_discord_avatar_url(None))
 
+    def test_parse_steam_hidden_apps_parsers(self) -> None:
+        from ddi.steam_detector import (
+            parse_hidden_apps_from_cloud_storage,
+            parse_hidden_apps_from_sharedconfig,
+        )
+
+        cloud_json = json.dumps([
+            [
+                "user-collections.hidden",
+                {
+                    "key": "user-collections.hidden",
+                    "value": json.dumps({
+                        "id": "hidden",
+                        "added": [111111, 222222, 333333],
+                        "removed": [222222],
+                    }),
+                },
+            ]
+        ])
+        self.assertEqual(
+            parse_hidden_apps_from_cloud_storage(cloud_json),
+            {"111111", "333333"},
+        )
+
+        vdf = '''
+        "apps"
+        {
+            "444444"
+            {
+                "Hidden" "1"
+            }
+            "555555"
+            {
+                "Hidden" "0"
+            }
+        }
+        '''
+        self.assertEqual(parse_hidden_apps_from_sharedconfig(vdf), {"444444"})
+
+    async def test_private_or_hidden_app_suppressed_by_default_and_toggled_live(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = os.path.join(tmp, "discord-ipc-0")
+            server = MockDiscordIPCServer(sock_path)
+            await server.start()
+            try:
+                identity = SystemIdentity(
+                    distro_id="bazzite",
+                    distro_name="Bazzite",
+                    distro_icon_slug="bazzite",
+                    hardware_hint="steam_machine",
+                    product_name="Steam Machine",
+                    is_steamos=False,
+                    is_bazzite=True,
+                )
+                ipc = DiscordIPCClient(client_id="1234567890", custom_socket_path=sock_path)
+                presence = PresenceManager(
+                    ipc, identity, artwork_resolver=GameArtworkResolver(probe_urls=False)
+                )
+                settings = PluginSettings(
+                    discord_client_id="1234567890",
+                    custom_ipc_socket_path=sock_path,
+                    presence_mode="distro",
+                )
+                # Default MUST be True
+                self.assertTrue(settings.hide_private_apps)
+
+                # Launch a normal game first so Discord has an active presence
+                self.assertTrue(
+                    await presence.set_game("1145360", "Hades", True, settings, is_private=False)
+                )
+                self.assertEqual(server.received_activities[-1]["details"], "Ejecutando Hades")
+
+                # Switch to a private/hidden app -> MUST clear Discord activity and hide from status/preview
+                self.assertTrue(
+                    await presence.set_game("999001", "Private App", True, settings, is_private=True)
+                )
+                self.assertIsNone(server.received_activities[-1])
+                status = presence.get_status(settings)
+                self.assertIsNone(status["current_game"])
+                self.assertTrue(status["preview"]["is_home_menu"])
+
+                # User explicitly turns hide_private_apps OFF -> immediately reports the running app
+                settings.hide_private_apps = False
+                self.assertTrue(await presence.sync(settings))
+                self.assertIsNotNone(server.received_activities[-1])
+                self.assertEqual(
+                    server.received_activities[-1]["details"], "Ejecutando Private App"
+                )
+                await ipc.close()
+            finally:
+                await server.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

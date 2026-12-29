@@ -120,6 +120,7 @@ class PluginSettings:
     presence_mode: str = "distro"  # distro | steamos | bazzite | steam_deck | steam_machine | htpc | linux | app_only
     presence_preposition: str = "en"  # en | on
     report_home_menu: bool = False
+    hide_private_apps: bool = True
     streamer_mode: bool = False
     user_pronouns: str = ""  # local-only display badge next to username
     user_tag: str = ""  # local-only display tag (max 4 letters)
@@ -228,6 +229,7 @@ class PluginSettings:
             presence_mode=presence_mode,
             presence_preposition=_choice("presence_preposition", VALID_PREPOSITIONS),
             report_home_menu=_bool("report_home_menu"),
+            hide_private_apps=_bool("hide_private_apps"),
             streamer_mode=_bool("streamer_mode"),
             user_pronouns=user_pronouns,
             user_tag=user_tag,

@@ -28,6 +28,10 @@ interface SteamWindowGlobals {
   appStore?: {
     GetAppOverviewByAppID?: (appId: number) => RunningAppLike | undefined;
     GetVerticalCapsuleURLForApp?: (overview: RunningAppLike) => string | undefined;
+    BIsAppPrivate?: (appId: number) => boolean;
+  };
+  collectionStore?: {
+    BIsHidden?: (appId: number) => boolean;
   };
   SteamUIStore?: {
     MainRunningApp?: RunningAppLike;
@@ -40,6 +44,32 @@ interface TrackedGame {
   title: string;
   isSteamGame: boolean;
   iconUrl: string;
+  isPrivate: boolean;
+}
+
+/**
+ * Check Steam's live UI stores to determine whether an app is marked as
+ * Private (`appStore.BIsAppPrivate`) or Hidden (`collectionStore.BIsHidden`).
+ */
+function isAppPrivateOrHidden(numericId: number, globals: SteamWindowGlobals): boolean {
+  if (!Number.isFinite(numericId) || numericId <= 0) {
+    return false;
+  }
+  try {
+    if (globals.appStore?.BIsAppPrivate?.(numericId) === true) {
+      return true;
+    }
+  } catch {
+    // Ignore SteamUI store access errors
+  }
+  try {
+    if (globals.collectionStore?.BIsHidden?.(numericId) === true) {
+      return true;
+    }
+  } catch {
+    // Ignore SteamUI store access errors
+  }
+  return false;
 }
 
 function detectSteamAccountLoggedIn(): boolean | null {
@@ -129,6 +159,7 @@ function readCurrentRunningGame(): TrackedGame | null {
       title,
       isSteamGame,
       iconUrl,
+      isPrivate: isAppPrivateOrHidden(numericId, globals),
     };
   } catch {
     return null;
@@ -160,7 +191,9 @@ export function startGameTracker(): () => void {
     if (disposed) return;
     void syncSteamAccount();
     const current = override !== undefined ? override : readCurrentRunningGame();
-    const key = current ? `${current.appId}:${current.title}` : "";
+    const key = current
+      ? `${current.appId}:${current.title}:${current.isPrivate ? "1" : "0"}`
+      : "";
     if (key === lastReportedKey) return;
 
     try {
@@ -169,10 +202,11 @@ export function startGameTracker(): () => void {
           current.appId,
           current.title,
           current.isSteamGame,
-          current.iconUrl
+          current.iconUrl,
+          current.isPrivate
         );
       } else {
-        await apiReportRunningGame("", "", true, "");
+        await apiReportRunningGame("", "", true, "", false);
       }
       // Mark as reported ONLY after backend RPC succeeds so startup errors auto-retry
       lastReportedKey = key;
@@ -200,6 +234,7 @@ export function startGameTracker(): () => void {
               title,
               isSteamGame,
               iconUrl: "",
+              isPrivate: isAppPrivateOrHidden(evt.unAppID, globals),
             });
             return;
           }

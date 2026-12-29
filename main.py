@@ -241,13 +241,17 @@ class Plugin:
         cur = self._presence.current_game
 
         if detected is not None:
-            if cur is None or cur.app_id != detected.app_id:
+            is_hidden = await asyncio.to_thread(
+                self._steam_detector.is_app_hidden, detected.app_id
+            )
+            if cur is None or cur.app_id != detected.app_id or cur.is_private != is_hidden:
                 await self._presence.set_game(
                     app_id=detected.app_id,
                     title=detected.title,
                     is_steam_game=detected.is_steam_game,
                     settings=settings,
                     source="backend_proc",
+                    is_private=is_hidden,
                 )
                 return True
         elif cur is not None and cur.source == "backend_proc":
@@ -865,6 +869,7 @@ class Plugin:
         title: str = "",
         is_steam_game: bool = True,
         icon_url: str = "",
+        is_private: bool = False,
     ) -> Dict[str, Any]:
         self._ensure_initialized()
         assert self._settings_mgr is not None
@@ -880,17 +885,30 @@ class Plugin:
                 else None
             )
             if detected is not None:
+                is_hidden = (
+                    await asyncio.to_thread(
+                        self._steam_detector.is_app_hidden, detected.app_id
+                    )
+                    if self._steam_detector
+                    else False
+                )
                 ok = await self._presence.set_game(
                     app_id=detected.app_id,
                     title=detected.title,
                     is_steam_game=detected.is_steam_game,
                     settings=settings,
                     source="backend_proc",
+                    is_private=is_hidden,
                 )
             else:
                 ok = await self._presence.clear_game(settings)
         else:
             self._frontend_game_active = True
+            backend_hidden = (
+                await asyncio.to_thread(self._steam_detector.is_app_hidden, str(app_id))
+                if self._steam_detector
+                else False
+            )
             ok = await self._presence.set_game(
                 app_id=str(app_id),
                 title=str(title),
@@ -898,6 +916,7 @@ class Plugin:
                 settings=settings,
                 explicit_icon_url=icon_url or None,
                 source="steam_ui",
+                is_private=bool(is_private) or backend_hidden,
             )
         if ok:
             self._last_presence_push_mono = time.monotonic()

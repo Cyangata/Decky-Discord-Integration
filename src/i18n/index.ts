@@ -97,6 +97,9 @@ const ES_STRINGS = {
 
   // Advanced B: Privacy & Presentation
   advPrivacySection: "PRIVACIDAD Y PRESENTACIÓN",
+  hidePrivateAppsLabel: "Ocultar aplicaciones privadas u ocultas",
+  hidePrivateAppsDesc:
+    "No reporta en Discord las aplicaciones marcadas como privadas u ocultas en Steam.",
   reportHomeMenuLabel: "Reportar Menú de inicio en Discord",
   reportHomeMenuDesc:
     "Muestra «Menú de inicio» en Discord cuando no haya ninguna aplicación en ejecución.",
@@ -223,6 +226,9 @@ const EN_STRINGS: Record<TranslationKey, string> = {
     "Discord installed. Switch to Desktop Mode to sign in for the first time.",
 
   advPrivacySection: "PRIVACY & PRESENTATION",
+  hidePrivateAppsLabel: "Hide private or hidden applications",
+  hidePrivateAppsDesc:
+    "Does not report applications marked as private or hidden in Steam to Discord.",
   reportHomeMenuLabel: "Report Home Menu on Discord",
   reportHomeMenuDesc:
     "Shows \"Home Menu\" on Discord when no application is running.",

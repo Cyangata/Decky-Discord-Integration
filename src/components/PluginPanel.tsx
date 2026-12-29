@@ -807,9 +807,9 @@ export const PluginPanel: FC = () => {
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "8px",
+                  gap: currentApp ? "8px" : "6px",
                   marginTop: "6px",
-                  fontSize: "14px",
+                  fontSize: currentApp ? "14px" : "11.5px",
                   color: currentApp
                     ? "var(--gpColor-Green, #23A55A)"
                     : "var(--gpSystemLightGrey, #8E9297)",
@@ -817,14 +817,12 @@ export const PluginPanel: FC = () => {
                   lineHeight: 1.25,
                 }}
               >
-                <FaGamepad size={20} style={{ flexShrink: 0 }} />
+                <FaGamepad size={currentApp ? 20 : 15} style={{ flexShrink: 0 }} />
                 <span
                   style={{
                     minWidth: 0,
                     overflow: "hidden",
-                    display: "-webkit-box",
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: "vertical",
+                    overflowWrap: "break-word",
                   }}
                 >
                   {currentApp && currentApp.started_at > 0
@@ -1044,8 +1042,10 @@ export const PluginPanel: FC = () => {
               opacity: sliderDisabled ? 0.45 : 1,
             }}
           >
-            <div style={{ width: "100%", boxSizing: "border-box", padding: "0 8px" }}>
+            <div style={{ width: "100%", boxSizing: "border-box", padding: "0 12px" }}>
               <SliderField
+                layout="below"
+                childrenContainerWidth="max"
                 value={displayedModeIdx >= 0 ? displayedModeIdx : 2}
                 min={0}
                 max={2}
@@ -1294,6 +1294,15 @@ export const PluginPanel: FC = () => {
 
           {/* B. Privacidad y presentación */}
           <PanelSection title={t("advPrivacySection")}>
+            <PanelSectionRow>
+              <ToggleField
+                label={t("hidePrivateAppsLabel")}
+                description={t("hidePrivateAppsDesc")}
+                checked={settings.hide_private_apps}
+                onChange={(val) => void patchSettings({ hide_private_apps: val })}
+              />
+            </PanelSectionRow>
+
             <PanelSectionRow>
               <ToggleField
                 label={t("reportHomeMenuLabel")}
