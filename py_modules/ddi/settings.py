@@ -201,11 +201,20 @@ class PluginSettings:
         raw_tag = _str("user_tag", 16)
         user_tag = "".join(ch for ch in raw_tag if ch.isalpha())[:4]
 
+        raw_schema = raw.get("schema_version", 1)
+        if isinstance(raw_schema, bool) or not isinstance(raw_schema, int):
+            raw_schema = 1
+
+        # One-time migration from v1 (1.2.1 and earlier): enable auto_start_discord
+        # once even if previously saved as False; for schema_version >= 2 always
+        # respect the user's persisted choice across restarts and future updates.
+        auto_start_discord = True if raw_schema < 2 else _bool("auto_start_discord")
+
         return cls(
             schema_version=SCHEMA_VERSION,
             integration_enabled=_bool("integration_enabled"),
             background_enabled=_bool("background_enabled"),
-            auto_start_discord=_bool("auto_start_discord"),
+            auto_start_discord=auto_start_discord,
             headless_backend=_choice("headless_backend", VALID_HEADLESS_BACKENDS),
             flatpak_app_id=_choice("flatpak_app_id", VALID_FLATPAK_IDS),
             phoenix_compatibility_mode=_choice("phoenix_compatibility_mode", VALID_PHOENIX_MODES),
@@ -257,7 +266,11 @@ class SettingsManager:
         try:
             with open(self.settings_path, "r", encoding="utf-8") as fh:
                 raw = json.load(fh)
+            raw_schema = raw.get("schema_version", 1) if isinstance(raw, dict) else 1
             self._settings = PluginSettings.from_dict(raw)
+            # Persist one-time schema migrations immediately so they never re-trigger
+            if not isinstance(raw_schema, int) or isinstance(raw_schema, bool) or raw_schema < SCHEMA_VERSION:
+                self.save()
         except Exception as exc:
             self.logger.warning(
                 "Corrupted settings file %s (%s); backing up and restoring defaults.",

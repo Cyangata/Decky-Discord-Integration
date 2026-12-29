@@ -304,7 +304,21 @@ class TestTLSAndUpdater(unittest.TestCase):
                 return rc_zip
 
             with patch.object(upd_mod, "https_get_bytes", side_effect=_fake_get_bad):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    updater._download_and_install_sync(dl_url, "1.3.0-rc.1", sha256_url=sha_url)
+
+            # Missing .sha256 asset is strictly rejected (mandatory verification)
+            with self.assertRaisesRegex(ValueError, r"\.sha256"):
+                updater._download_and_install_sync(dl_url, "1.3.0-rc.1", sha256_url=None)
+
+            # Malformed .sha256 content is strictly rejected
+            def _fake_get_invalid_sha(url: str, **_kw) -> bytes:
+                if url == sha_url:
+                    return b"not-a-valid-sha256-checksum\n"
+                return rc_zip
+
+            with patch.object(upd_mod, "https_get_bytes", side_effect=_fake_get_invalid_sha):
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
                     updater._download_and_install_sync(dl_url, "1.3.0-rc.1", sha256_url=sha_url)
 
 

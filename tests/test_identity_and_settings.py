@@ -195,6 +195,55 @@ class TestSettingsManager(unittest.TestCase):
             corrupt_backups = [f for f in os.listdir(tmp) if ".corrupt." in f]
             self.assertEqual(len(corrupt_backups), 1)
 
+    def test_auto_start_discord_fresh_migration_and_user_choice_persistence(self) -> None:
+        import json
+
+        # Case 1: Fresh install -> auto_start_discord is enabled by default
+        with tempfile.TemporaryDirectory() as tmp_fresh:
+            mgr_fresh = SettingsManager(tmp_fresh)
+            fresh = mgr_fresh.load()
+            self.assertEqual(fresh.schema_version, 2)
+            self.assertTrue(fresh.auto_start_discord)
+
+        # Case 2: Updating from v1.2.1 (schema_version=1, auto_start_discord=False)
+        # -> activates auto_start_discord ONCE and persists schema_version=2
+        with tempfile.TemporaryDirectory() as tmp_upgrade:
+            settings_path = os.path.join(tmp_upgrade, "settings.json")
+            with open(settings_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "schema_version": 1,
+                        "auto_start_discord": False,
+                        "presence_mode": "steam_deck",
+                    },
+                    fh,
+                )
+
+            mgr_up = SettingsManager(tmp_upgrade)
+            migrated = mgr_up.load()
+            self.assertEqual(migrated.schema_version, 2)
+            self.assertTrue(migrated.auto_start_discord)
+            self.assertEqual(migrated.presence_mode, "steam_deck")
+
+            # Verify migrated schema_version=2 was immediately written to disk
+            with open(settings_path, "r", encoding="utf-8") as fh:
+                disk_data = json.load(fh)
+            self.assertEqual(disk_data["schema_version"], 2)
+            self.assertTrue(disk_data["auto_start_discord"])
+
+            # Case 3: After migration, disabling auto_start_discord is strictly respected
+            # across restarts AND future updates (schema_version >= 2)
+            mgr_up.update({"auto_start_discord": False})
+            restarted = SettingsManager(tmp_upgrade).load()
+            self.assertFalse(restarted.auto_start_discord)
+            self.assertEqual(restarted.schema_version, 2)
+
+            # Simulate a future update loading the already-migrated schema v2 config
+            future_loaded = PluginSettings.from_dict(
+                {"schema_version": 2, "auto_start_discord": False}
+            )
+            self.assertFalse(future_loaded.auto_start_discord)
+
 
 if __name__ == "__main__":
     unittest.main()

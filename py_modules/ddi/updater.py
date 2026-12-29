@@ -655,6 +655,26 @@ class PluginUpdater:
             raise ValueError("La URL de descarga no corresponde al repositorio oficial")
         validate_https_url(download_url, ALLOWED_DOWNLOAD_HOSTS)
 
+        # Mandatory SHA-256 verification: refuse to install if the release has no .sha256 asset
+        if not sha256_url or not sha256_url.startswith(GITHUB_DOWNLOAD_PREFIX):
+            raise ValueError(
+                "El release no incluye un archivo de verificación .sha256; actualización cancelada por seguridad."
+            )
+        validate_https_url(sha256_url, ALLOWED_DOWNLOAD_HOSTS)
+
+        sha_bytes = https_get_bytes(
+            sha256_url,
+            allowed_hosts=ALLOWED_DOWNLOAD_HOSTS,
+            max_bytes=4096,
+            timeout=15.0,
+            accept="text/plain",
+        )
+        expected_sha = parse_sha256_text(sha_bytes.decode("utf-8", errors="ignore"))
+        if not expected_sha:
+            raise ValueError(
+                "El archivo .sha256 del release no contiene una huella SHA-256 válida; actualización cancelada."
+            )
+
         zip_bytes = https_get_bytes(
             download_url,
             allowed_hosts=ALLOWED_DOWNLOAD_HOSTS,
@@ -663,22 +683,11 @@ class PluginUpdater:
             accept="application/octet-stream",
         )
 
-        # Verify SHA-256 digest when the release includes a `.sha256` checksum asset
-        if sha256_url and sha256_url.startswith(GITHUB_DOWNLOAD_PREFIX):
-            sha_bytes = https_get_bytes(
-                sha256_url,
-                allowed_hosts=ALLOWED_DOWNLOAD_HOSTS,
-                max_bytes=4096,
-                timeout=15.0,
-                accept="text/plain",
+        actual_sha = hashlib.sha256(zip_bytes).hexdigest().lower()
+        if actual_sha != expected_sha:
+            raise ValueError(
+                "Error de integridad: la huella SHA-256 del ZIP no coincide con el archivo .sha256 del release."
             )
-            expected_sha = parse_sha256_text(sha_bytes.decode("utf-8", errors="ignore"))
-            if expected_sha:
-                actual_sha = hashlib.sha256(zip_bytes).hexdigest().lower()
-                if actual_sha != expected_sha:
-                    raise ValueError(
-                        "Error de integridad: el checksum SHA-256 del ZIP no coincide con el release"
-                    )
 
         staging_base = Path(tempfile.mkdtemp(prefix="ddi-update-"))
         try:
