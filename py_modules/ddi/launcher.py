@@ -49,12 +49,32 @@ def _find_free_x_display(start: int = 75, end: int = 120) -> int:
     return 99
 
 
-def sanitize_child_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+def clean_host_subprocess_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """
-    Remove Gaming Mode host display variables so Discord can NEVER attach a
-    visible window to Steam's foreground Gamescope session.
+    Strip Decky Loader PyInstaller's LD_LIBRARY_PATH so host binaries (`flatpak`,
+    `gamescope`, `pactl`, `wpctl`) load system shared libraries instead of
+    crashing on PyInstaller's bundled libs across SteamOS, Bazzite, and CachyOS.
     """
     env = dict(base_env if base_env is not None else os.environ)
+    orig_ld = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    if orig_ld:
+        env["LD_LIBRARY_PATH"] = orig_ld
+    else:
+        env.pop("LD_LIBRARY_PATH", None)
+    path_val = env.get("PATH", "")
+    for required_dir in ("/usr/local/bin", "/usr/bin", "/bin"):
+        if required_dir not in path_val.split(":"):
+            path_val = f"{path_val}:{required_dir}" if path_val else required_dir
+    env["PATH"] = path_val
+    return env
+
+
+def sanitize_child_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """
+    Remove Gaming Mode host display variables and PyInstaller LD_LIBRARY_PATH so
+    Discord runs cleanly and can NEVER attach a visible window to Steam's session.
+    """
+    env = clean_host_subprocess_env(base_env)
     for key in (
         "DISPLAY",
         "WAYLAND_DISPLAY",
@@ -190,6 +210,7 @@ class AudioSoundSuppressor:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
+                env=clean_host_subprocess_env(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -300,7 +321,100 @@ class DiscordBackgroundLauncher:
         self._last_error: Optional[str] = None
         self._flatpaks_cache: Optional[List[FlatpakInstallation]] = None
         self._flatpaks_cache_ts: float = 0.0
+        self._flathub_cache: Optional[bool] = None
+        self._flathub_cache_ts: float = 0.0
         self._lock = asyncio.Lock()
+
+    @staticmethod
+    def _discover_flatpaks_filesystem(user_home: Optional[str] = None) -> List[FlatpakInstallation]:
+        """
+        Zero-subprocess Flatpak installation fallback checking standard OSTree
+        deployment directories for user and system scopes (works even when
+        Decky's PyInstaller environment interferes with host `flatpak`).
+        """
+        home = user_home or os.path.expanduser("~")
+        roots = (
+            ("user", os.path.join(home, ".local", "share", "flatpak", "app")),
+            ("system", "/var/lib/flatpak/app"),
+        )
+        found: List[FlatpakInstallation] = []
+        seen = set()
+        for scope, base in roots:
+            if not os.path.isdir(base):
+                continue
+            for app_id in FLATPAK_DISCORD_CANDIDATES:
+                if app_id in seen:
+                    continue
+                app_dir = os.path.join(base, app_id, "current", "active")
+                if os.path.exists(app_dir) or os.path.isdir(os.path.join(base, app_id)):
+                    seen.add(app_id)
+                    found.append(FlatpakInstallation(app_id=app_id, installation=scope))
+        return found
+
+    @staticmethod
+    def _check_flathub_filesystem(user_home: Optional[str] = None) -> bool:
+        """Check Flatpak repo config files directly for a configured `flathub` remote."""
+        home = user_home or os.path.expanduser("~")
+        configs = (
+            os.path.join(home, ".local", "share", "flatpak", "repo", "config"),
+            "/var/lib/flatpak/repo/config",
+        )
+        for cfg in configs:
+            if not os.path.isfile(cfg):
+                continue
+            try:
+                with open(cfg, "r", encoding="utf-8", errors="ignore") as fh:
+                    if '[remote "flathub"]' in fh.read().lower():
+                        return True
+            except OSError:
+                continue
+        return False
+
+    async def check_flathub_configured(
+        self, force_refresh: bool = False, ttl_sec: float = 60.0
+    ) -> bool:
+        """Return True if Flathub is configured in user or system Flatpak remotes."""
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and self._flathub_cache is not None
+            and (now - self._flathub_cache_ts) < ttl_sec
+        ):
+            return self._flathub_cache
+
+        if self._check_flathub_filesystem():
+            self._flathub_cache = True
+            self._flathub_cache_ts = now
+            return True
+
+        found = False
+        if self._which("flatpak"):
+            env = clean_host_subprocess_env()
+            env["LC_ALL"] = "C"
+            env["LANG"] = "C"
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "flatpak",
+                    "remotes",
+                    "--columns=name",
+                    env=env,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=3.0)
+                if proc.returncode == 0:
+                    remotes = {
+                        line.strip().lower()
+                        for line in out.decode("utf-8", errors="ignore").splitlines()
+                        if line.strip()
+                    }
+                    found = "flathub" in remotes
+            except Exception as exc:
+                self.logger.debug("flatpak remotes check failed: %s", exc)
+
+        self._flathub_cache = found
+        self._flathub_cache_ts = now
+        return found
 
     async def discover_flatpaks(
         self, force_refresh: bool = False, ttl_sec: float = 60.0
@@ -314,34 +428,44 @@ class DiscordBackgroundLauncher:
         ):
             return list(self._flatpaks_cache)
 
-        if not self._which("flatpak"):
-            self._flatpaks_cache = []
-            self._flatpaks_cache_ts = now
-            return []
-
         found: List[FlatpakInstallation] = []
         seen = set()
-        for scope in ("user", "system"):
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    "flatpak",
-                    "list",
-                    f"--{scope}",
-                    "--app",
-                    "--columns=application",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
-                if proc.returncode != 0:
-                    continue
-                for raw_line in out.decode("utf-8", errors="ignore").splitlines():
-                    app_id = raw_line.strip()
-                    if app_id in FLATPAK_DISCORD_CANDIDATES and app_id not in seen:
-                        seen.add(app_id)
-                        found.append(FlatpakInstallation(app_id=app_id, installation=scope))
-            except Exception as exc:
-                self.logger.debug("flatpak list --%s failed: %s", scope, exc)
+
+        if self._which("flatpak"):
+            env = clean_host_subprocess_env()
+            env["LC_ALL"] = "C"
+            env["LANG"] = "C"
+            for scope in ("user", "system"):
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        "flatpak",
+                        "list",
+                        f"--{scope}",
+                        "--app",
+                        "--columns=application",
+                        env=env,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                    out, _ = await asyncio.wait_for(proc.communicate(), timeout=3.5)
+                    if proc.returncode != 0:
+                        continue
+                    for raw_line in out.decode("utf-8", errors="ignore").splitlines():
+                        app_id = raw_line.strip()
+                        if app_id in FLATPAK_DISCORD_CANDIDATES and app_id not in seen:
+                            seen.add(app_id)
+                            found.append(
+                                FlatpakInstallation(app_id=app_id, installation=scope)
+                            )
+                except Exception as exc:
+                    self.logger.debug("flatpak list --%s failed: %s", scope, exc)
+
+        # Bulletproof filesystem fallback (protects against any flatpak CLI/env failure)
+        for fs_inst in self._discover_flatpaks_filesystem():
+            if fs_inst.app_id not in seen:
+                seen.add(fs_inst.app_id)
+                found.append(fs_inst)
+
         self._flatpaks_cache = found
         self._flatpaks_cache_ts = now
         return list(found)
@@ -692,12 +816,14 @@ class DiscordBackgroundLauncher:
                 target_apps.extend(FLATPAK_DISCORD_CANDIDATES)
 
             if self._which("flatpak"):
+                clean_env = clean_host_subprocess_env()
                 for app_id in target_apps:
                     try:
                         proc = await asyncio.create_subprocess_exec(
                             "flatpak",
                             "kill",
                             app_id,
+                            env=clean_env,
                             stdout=asyncio.subprocess.DEVNULL,
                             stderr=asyncio.subprocess.DEVNULL,
                         )
@@ -715,6 +841,8 @@ class DiscordBackgroundLauncher:
 
     async def get_status(self, settings: PluginSettings) -> Dict[str, Any]:
         installations = await self.discover_flatpaks()
+        flatpak_available = bool(self._which("flatpak"))
+        flathub_configured = await self.check_flathub_configured()
         pids, ram_mb, runtime_flavor = detect_discord_processes()
         ipc_sockets = discover_ipc_sockets(settings.custom_ipc_socket_path)
         running = bool(pids) or bool(ipc_sockets)
@@ -739,6 +867,8 @@ class DiscordBackgroundLauncher:
             "available_backends": self.available_headless_backends(),
             "installed_flatpaks": [inst.to_dict() for inst in installations],
             "flatpak_installed": len(installations) > 0,
+            "flatpak_available": flatpak_available,
+            "flathub_configured": flathub_configured,
             "process_count": len(pids),
             "ram_mb": ram_mb,
             "runtime_flavor": runtime_flavor,  # electron | phoenix | unknown

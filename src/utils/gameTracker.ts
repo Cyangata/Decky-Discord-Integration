@@ -1,5 +1,5 @@
 import { Router } from "@decky/ui";
-import { apiReportRunningGame } from "./api";
+import { apiReportRunningGame, apiReportSteamAccount } from "./api";
 
 interface RunningAppLike {
   appid?: string | number;
@@ -17,8 +17,17 @@ interface SteamWindowGlobals {
       ) => { unregister?: () => void };
     };
   };
+  App?: {
+    m_CurrentUser?: { strSteamID?: string; bLoggedIn?: boolean };
+    m_strSteamID?: string;
+  };
+  loginStore?: {
+    m_strAccountName?: string;
+    accountName?: string;
+  };
   appStore?: {
     GetAppOverviewByAppID?: (appId: number) => RunningAppLike | undefined;
+    GetVerticalCapsuleURLForApp?: (overview: RunningAppLike) => string | undefined;
   };
   SteamUIStore?: {
     MainRunningApp?: RunningAppLike;
@@ -30,6 +39,32 @@ interface TrackedGame {
   appId: string;
   title: string;
   isSteamGame: boolean;
+  iconUrl: string;
+}
+
+function detectSteamAccountLoggedIn(): boolean | null {
+  try {
+    const globals = window as unknown as SteamWindowGlobals;
+    const curUser = globals.App?.m_CurrentUser;
+    if (curUser) {
+      if (typeof curUser.bLoggedIn === "boolean") {
+        return curUser.bLoggedIn;
+      }
+      if (typeof curUser.strSteamID === "string") {
+        return curUser.strSteamID.length > 0 && curUser.strSteamID !== "0";
+      }
+    }
+    if (typeof globals.App?.m_strSteamID === "string") {
+      return globals.App.m_strSteamID.length > 0 && globals.App.m_strSteamID !== "0";
+    }
+    const acct = globals.loginStore?.m_strAccountName || globals.loginStore?.accountName;
+    if (typeof acct === "string") {
+      return acct.trim().length > 0;
+    }
+  } catch {
+    // Fall back to backend loginusers.vdf detection
+  }
+  return null;
 }
 
 function readCurrentRunningGame(): TrackedGame | null {
@@ -74,10 +109,23 @@ function readCurrentRunningGame(): TrackedGame | null {
       numericId < 2_000_000_000 &&
       appType !== 1073741824;
 
+    let iconUrl = "";
+    try {
+      if (overview && typeof globals.appStore?.GetVerticalCapsuleURLForApp === "function") {
+        const candidate = globals.appStore.GetVerticalCapsuleURLForApp(overview);
+        if (typeof candidate === "string" && candidate.startsWith("https://")) {
+          iconUrl = candidate;
+        }
+      }
+    } catch {
+      // Ignore Steam store helper errors
+    }
+
     return {
       appId: String(rawId),
       title,
       isSteamGame,
+      iconUrl,
     };
   } catch {
     return null;
@@ -85,29 +133,48 @@ function readCurrentRunningGame(): TrackedGame | null {
 }
 
 /**
- * Tracks active Steam & Non-Steam games via SteamClient lifetime notifications
- * plus a lightweight reconciliation timer so game transitions are never missed.
+ * Tracks active Steam & Non-Steam apps and Steam account login state via
+ * SteamClient lifetime notifications plus a lightweight reconciliation timer.
  */
 export function startGameTracker(): () => void {
   let lastReportedKey = "";
+  let lastSteamLoggedIn: boolean | null = null;
   let disposed = false;
+
+  const syncSteamAccount = async () => {
+    if (disposed) return;
+    const loggedIn = detectSteamAccountLoggedIn();
+    if (loggedIn === null || loggedIn === lastSteamLoggedIn) return;
+    try {
+      await apiReportSteamAccount(loggedIn);
+      lastSteamLoggedIn = loggedIn;
+    } catch {
+      // Ignore transient startup RPC error
+    }
+  };
 
   const syncNow = async (override?: TrackedGame | null) => {
     if (disposed) return;
+    void syncSteamAccount();
     const current = override !== undefined ? override : readCurrentRunningGame();
     const key = current ? `${current.appId}:${current.title}` : "";
     if (key === lastReportedKey) return;
 
     try {
       if (current) {
-        await apiReportRunningGame(current.appId, current.title, current.isSteamGame, "");
+        await apiReportRunningGame(
+          current.appId,
+          current.title,
+          current.isSteamGame,
+          current.iconUrl
+        );
       } else {
         await apiReportRunningGame("", "", true, "");
       }
       // Mark as reported ONLY after backend RPC succeeds so startup errors auto-retry
       lastReportedKey = key;
     } catch (err) {
-      console.warn("[DeckyDiscordIntegration] Failed to report running game:", err);
+      console.warn("[DeckyDiscordIntegration] Failed to report running app:", err);
     }
   };
 
@@ -125,7 +192,12 @@ export function startGameTracker(): () => void {
               evt.unAppID > 0 &&
               evt.unAppID < 2_000_000_000 &&
               overview?.app_type !== 1073741824;
-            void syncNow({ appId: String(evt.unAppID), title, isSteamGame });
+            void syncNow({
+              appId: String(evt.unAppID),
+              title,
+              isSteamGame,
+              iconUrl: "",
+            });
             return;
           }
         }

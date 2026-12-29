@@ -250,60 +250,46 @@ export function showSilentDiscordToast(payload: DiscordNotificationPayload): voi
 }
 
 /**
- * Triggers a non-root Steam UI soft restart using SteamClient.User.StartRestart(false),
- * matching DeckyRGB's safe restart flow (never touches plugin_loader or root).
+ * Shows a one-shot silent system notice toast (e.g., Steam or Discord account
+ * not signed in) using the monochrome project gamepad glyph.
  */
-export function triggerSteamSoftRestart(): boolean {
+export function showSilentInfoToast(title: string, body: string): void {
   try {
-    Navigation.CloseSideMenus?.();
-  } catch {
-    // Ignore if side menus are already closed
+    ensureToastCssInAllSteamWindows();
+    toaster.toast({
+      title,
+      body,
+      className: "ddi-easter-toast",
+      duration: 6000,
+      playSound: false,
+      showToast: true,
+      logo: (
+        <div
+          ref={(el) => {
+            if (el?.ownerDocument) {
+              injectDdiToastCss(el.ownerDocument);
+            }
+          }}
+          style={{
+            width: "40px",
+            height: "40px",
+            color: "#FFFFFF",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "transparent",
+          }}
+        >
+          <ProjectGamepadIcon size={34} />
+        </div>
+      ),
+      onClick: () => {
+        // Non-interactive notice
+      },
+    });
+  } catch (err) {
+    console.warn("[DeckyDiscordIntegration] Failed to display info toast:", err);
   }
-
-  try {
-    const globalClient = (
-      window as unknown as {
-        SteamClient?: { User?: { StartRestart?: (force?: boolean) => void } };
-      }
-    ).SteamClient;
-    if (typeof globalClient?.User?.StartRestart === "function") {
-      globalClient.User.StartRestart(false);
-      return true;
-    }
-
-    const winStore = (
-      Router as unknown as {
-        WindowStore?: {
-          GamepadUIMainWindowInstance?: {
-            SteamClient?: { User?: { StartRestart?: (force?: boolean) => void } };
-          };
-          SteamUIWindows?: Array<{
-            SteamClient?: { User?: { StartRestart?: (force?: boolean) => void } };
-          }>;
-        };
-      }
-    )?.WindowStore;
-
-    const mainStartRestart =
-      winStore?.GamepadUIMainWindowInstance?.SteamClient?.User?.StartRestart;
-    if (typeof mainStartRestart === "function") {
-      mainStartRestart(false);
-      return true;
-    }
-
-    if (Array.isArray(winStore?.SteamUIWindows)) {
-      for (const w of winStore.SteamUIWindows) {
-        if (typeof w?.SteamClient?.User?.StartRestart === "function") {
-          w.SteamClient.User.StartRestart(false);
-          return true;
-        }
-      }
-    }
-  } catch {
-    // Fallback below
-  }
-
-  return false;
 }
 
 /**

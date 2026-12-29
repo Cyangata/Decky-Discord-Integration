@@ -80,15 +80,23 @@ class TestPluginLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(notif_events[0]["silent"])
                 self.assertFalse(notif_events[0]["interactive"])
 
-                # Full status snapshot (obsolete voice module removed)
+                # Full status snapshot (obsolete voice module removed; accounts tracked)
                 status = await plugin.get_status()
                 self.assertEqual(status["version"], "1.3.0-rc.1")
                 self.assertNotIn("voice", status)
                 self.assertTrue(status["presence"]["ipc_connected"])
+                self.assertTrue(status["accounts"]["discord_logged_in"])
                 self.assertEqual(status["presence"]["current_game"]["title"], "Sample App")
+
+                # Steam account logout detection
+                await plugin.report_steam_account(False)
+                status_no_steam = await plugin.get_status()
+                self.assertFalse(status_no_steam["accounts"]["steam_logged_in"])
 
                 # Master switch disables integration cleanly and clears presence
                 await plugin.update_settings({"integration_enabled": False})
+                if plugin._reconcile_task is not None:
+                    await plugin._reconcile_task
                 status_off = await plugin.get_status()
                 self.assertFalse(status_off["settings"]["integration_enabled"])
                 self.assertIsNone(status_off["presence"]["current_game"])

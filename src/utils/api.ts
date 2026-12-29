@@ -29,6 +29,11 @@ export const apiReportRunningGame = callable<
   { ok: boolean }
 >("report_running_game");
 
+export const apiReportSteamAccount = callable<
+  [logged_in: boolean],
+  { ok: boolean; steam_logged_in: boolean }
+>("report_steam_account");
+
 export const apiSendTestNotification = callable<[], { ok: boolean; message?: string }>(
   "send_test_notification"
 );

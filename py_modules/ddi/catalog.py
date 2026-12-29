@@ -31,7 +31,7 @@ CACHE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
 FAILURE_RETRY_COOLDOWN_SECONDS = 300  # 5 min offline backoff
 MAX_COMPRESSED_BYTES = 16 * 1024 * 1024  # 16 MiB download ceiling
 MAX_DECOMPRESSED_BYTES = 32 * 1024 * 1024  # 32 MiB anti-gzip-bomb ceiling
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 2
 
 
 def normalize_game_title(title: str) -> str:
@@ -72,6 +72,7 @@ class DiscordAppCatalog:
 
         self._steam_id_map: Dict[str, str] = {}
         self._name_map: Dict[str, str] = {}
+        self._icon_map: Dict[str, str] = {}
         self._steam_fallback_id: str = OFFICIAL_STEAM_APP_ID
         self._loaded_at: float = 0.0
         self._last_failed_at: float = 0.0
@@ -95,6 +96,7 @@ class DiscordAppCatalog:
                 return False
             self._steam_id_map = dict(data.get("steam_ids") or {})
             self._name_map = dict(data.get("names") or {})
+            self._icon_map = dict(data.get("icons") or {})
             fb = data.get("steam_fallback_id")
             if isinstance(fb, str) and fb.isdigit():
                 self._steam_fallback_id = fb
@@ -113,6 +115,7 @@ class DiscordAppCatalog:
                 "steam_fallback_id": self._steam_fallback_id,
                 "steam_ids": self._steam_id_map,
                 "names": self._name_map,
+                "icons": self._icon_map,
             },
             separators=(",", ":"),
         )
@@ -132,6 +135,7 @@ class DiscordAppCatalog:
     def _index_raw_entries(self, raw_apps: list) -> None:
         steam_ids: Dict[str, str] = {}
         names: Dict[str, str] = {}
+        icons: Dict[str, str] = {}
         steam_fb = OFFICIAL_STEAM_APP_ID
 
         for entry in raw_apps:
@@ -140,6 +144,10 @@ class DiscordAppCatalog:
             app_id = str(entry.get("id") or "").strip()
             if not app_id.isdigit():
                 continue
+            icon_hash = str(entry.get("icon") or "").strip()
+            if icon_hash and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", icon_hash):
+                icons[app_id] = icon_hash
+
             name = (entry.get("name") or "").strip()
             norm = normalize_game_title(name)
             if norm == "steam":
@@ -162,6 +170,7 @@ class DiscordAppCatalog:
 
         self._steam_id_map = steam_ids
         self._name_map = names
+        self._icon_map = icons
         self._steam_fallback_id = steam_fb
         self._loaded_at = time.time()
 
@@ -235,6 +244,17 @@ class DiscordAppCatalog:
         """Official Discord Steam App ID used for idle IPC health checks & fallback."""
         self._load_disk_cache()
         return self._steam_fallback_id
+
+    def resolve_icon_url(self, discord_app_id: str) -> Optional[str]:
+        """
+        Return the official public Discord CDN icon URL for a catalog-matched
+        application (works for both Steam and Non-Steam apps with zero API keys).
+        """
+        self._load_disk_cache()
+        icon_hash = self._icon_map.get(str(discord_app_id or "").strip())
+        if not icon_hash:
+            return None
+        return f"https://cdn.discordapp.com/app-icons/{discord_app_id}/{icon_hash}.png?size=512"
 
     async def resolve_for_game(
         self, steam_app_id: str, title: str

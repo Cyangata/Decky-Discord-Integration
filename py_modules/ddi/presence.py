@@ -52,7 +52,8 @@ PUBLIC_FALLBACK_ICON_URLS: Dict[str, str] = {
     "steam-machine": f"{_REPO_CDN_ICONS_BASE}/steam-machine.png",
     "htpc": f"{_REPO_CDN_ICONS_BASE}/htpc.png",
     "linux": f"{_REPO_CDN_ICONS_BASE}/linux.png",
-    "discord-mark": f"{_REPO_CDN_ICONS_BASE}/discord-mark.png",
+    "project-gamepad": f"{_REPO_CDN_ICONS_BASE}/project-gamepad.png",
+    "discord-mark": f"{_REPO_CDN_ICONS_BASE}/project-gamepad.png",
 }
 
 
@@ -360,6 +361,7 @@ class PresenceManager:
 
         self._current_game: Optional[GameSession] = None
         self._last_payload: Optional[Dict[str, Any]] = None
+        self._last_discord_assets: Optional[Dict[str, Any]] = None
         self._last_sync_ok: bool = False
         self._last_error: Optional[str] = None
         self._active_client_id: str = ipc_client.client_id or OFFICIAL_STEAM_APP_ID
@@ -434,7 +436,7 @@ class PresenceManager:
             if resolved_game_image:
                 assets["large_image"] = resolved_game_image
             else:
-                assets["large_image"] = PUBLIC_FALLBACK_ICON_URLS["discord-mark"]
+                assets["large_image"] = PUBLIC_FALLBACK_ICON_URLS["project-gamepad"]
             assets["large_text"] = sanitize_discord_text(game.title, max_len=128)
 
         if settings.show_platform_icon:
@@ -521,6 +523,13 @@ class PresenceManager:
                 is_steam_game=is_steam_game,
                 steamgriddb_api_key=settings.steamgriddb_api_key,
             )
+            # Zero-config artwork fallback for Non-Steam apps via Discord's public catalog icon hash
+            if not icon_url and self.catalog is not None:
+                matched_cid, matched_src = await self.catalog.resolve_for_game(
+                    app_id_str, clean_title
+                )
+                if matched_src in ("catalog_steam_sku", "catalog_title"):
+                    icon_url = self.catalog.resolve_icon_url(matched_cid)
 
         self._current_game = GameSession(
             app_id=app_id_str,
@@ -667,6 +676,64 @@ class PresenceManager:
                 return True
 
             if self._current_game is None:
+                if settings.report_home_menu:
+                    home_title = (
+                        "Home Menu" if settings.presence_preposition == "on" else "Menú de inicio"
+                    )
+                    home_session = GameSession(
+                        app_id="",
+                        title=home_title,
+                        is_steam_game=False,
+                        started_at=0,
+                        icon_url=PUBLIC_FALLBACK_ICON_URLS["project-gamepad"],
+                        source="home_menu",
+                    )
+                    target_cid, cid_source = await self._resolve_target_client_id(
+                        settings, None
+                    )
+                    if self.ipc.update_config(target_cid, settings.custom_ipc_socket_path):
+                        await self.ipc.close()
+                    self._active_client_id = target_cid
+                    self._client_id_source = cid_source
+                    if not self.ipc.connected and not await self.ipc.connect():
+                        self._last_sync_ok = False
+                        self._last_error = self.ipc.last_error
+                        return False
+                    _, _, badge_slug = resolve_platform_badge(
+                        mode=settings.presence_mode,
+                        identity=self.identity,
+                        icon_asset_mode=settings.icon_asset_mode,
+                        icon_base_url=settings.icon_base_url,
+                    )
+                    resolved_small = (
+                        await self.icons.resolve_small_image(
+                            badge_slug, settings, active_client_id=self._active_client_id
+                        )
+                        if settings.show_platform_icon and badge_slug
+                        else None
+                    )
+                    payload = self.build_activity_payload(
+                        home_session,
+                        settings,
+                        PUBLIC_FALLBACK_ICON_URLS["project-gamepad"],
+                        resolved_small_image=resolved_small,
+                    )
+                    self._last_payload = payload
+                    try:
+                        resp = await self._send_with_schema_fallback(payload)
+                        self._last_discord_assets = (
+                            resp.get("data", {}).get("assets")
+                            if isinstance(resp, dict) and isinstance(resp.get("data"), dict)
+                            else None
+                        )
+                        self._last_sync_ok = True
+                        self._last_error = None
+                        return True
+                    except DiscordIPCError as exc:
+                        self._last_sync_ok = False
+                        self._last_error = str(exc)
+                        return False
+
                 if self.ipc.connected:
                     try:
                         await self.ipc.set_activity(None)
@@ -742,6 +809,7 @@ class PresenceManager:
                     if isinstance(resp, dict) and isinstance(resp.get("data"), dict)
                     else None
                 )
+                self._last_discord_assets = resp_assets
                 self.logger.info(
                     "SET_ACTIVITY ok (cid=%s, src=%s, sent_small=%s, discord_assets=%s)",
                     self._active_client_id,
@@ -764,6 +832,7 @@ class PresenceManager:
                             if isinstance(resp, dict) and isinstance(resp.get("data"), dict)
                             else None
                         )
+                        self._last_discord_assets = resp_assets
                         self.logger.info(
                             "SET_ACTIVITY retry ok (cid=%s, sent_small=%s, discord_assets=%s)",
                             self._active_client_id,
@@ -778,6 +847,10 @@ class PresenceManager:
                 return False
 
     def get_status(self, settings: PluginSettings) -> Dict[str, Any]:
+        user_info = self.ipc.user_info if isinstance(self.ipc.user_info, dict) else None
+        username = user_info.get("username") if user_info else None
+        display_name = (user_info.get("global_name") or username) if user_info else None
+        discord_logged_in = bool(self.ipc.connected and (username or display_name))
         return {
             "enabled": settings.presence_enabled,
             "needs_client_id": False,
@@ -788,18 +861,12 @@ class PresenceManager:
             "client_id_source": self._client_id_source,
             "ipc_connected": self.ipc.connected,
             "ipc_socket": self.ipc.socket_path,
-            "discord_user": (
-                self.ipc.user_info.get("username")
-                if isinstance(self.ipc.user_info, dict)
-                else None
-            ),
-            "discord_display_name": (
-                (self.ipc.user_info.get("global_name") or self.ipc.user_info.get("username"))
-                if isinstance(self.ipc.user_info, dict)
-                else None
-            ),
+            "discord_logged_in": discord_logged_in,
+            "discord_user": username,
+            "discord_display_name": display_name,
             "current_game": self._current_game.to_dict() if self._current_game else None,
             "current_activity": self._current_activity,
+            "last_discord_assets": self._last_discord_assets,
             "last_sync_ok": self._last_sync_ok,
             "last_error": self._last_error or self.ipc.last_error,
             "preview": self.preview(settings),

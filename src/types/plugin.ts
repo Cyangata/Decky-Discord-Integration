@@ -44,7 +44,6 @@ export interface PluginSettings {
   notification_duration_ms: number;
   suppress_discord_sounds: boolean;
   notification_rate_limit_ms: number;
-  dedicated_qam_tab: boolean;
   show_ram_usage: boolean;
   include_prereleases: boolean;
 }
@@ -72,6 +71,7 @@ export interface FlatpakInstallerStatus {
     | "repairing"
     | "retrying"
     | "installed"
+    | "flathub_missing"
     | "error"
     | "cancelled";
   active: boolean;
@@ -80,6 +80,8 @@ export interface FlatpakInstallerStatus {
   max_attempts: number;
   message: string;
   last_error: string | null;
+  needs_first_login?: boolean;
+  interrupted_install_detected?: boolean;
 }
 
 export interface DiscordRunnerStatus {
@@ -91,6 +93,8 @@ export interface DiscordRunnerStatus {
   available_backends: string[];
   installed_flatpaks: FlatpakInstallation[];
   flatpak_installed: boolean;
+  flatpak_available?: boolean;
+  flathub_configured?: boolean;
   process_count: number;
   ram_mb: number;
   runtime_flavor: "electron" | "phoenix" | "unknown";
@@ -131,10 +135,12 @@ export interface PresenceStatus {
   client_id_source?: string;
   ipc_connected: boolean;
   ipc_socket: string | null;
+  discord_logged_in?: boolean;
   discord_user: string | null;
   discord_display_name?: string | null;
   current_game: GameSession | null;
   current_activity?: string | null;
+  last_discord_assets?: Record<string, unknown> | null;
   last_sync_ok: boolean;
   last_error: string | null;
   preview: PresencePreview;
@@ -158,6 +164,12 @@ export interface SessionInfo {
   is_gaming: boolean;
 }
 
+export interface AccountsStatus {
+  steam_logged_in: boolean;
+  discord_logged_in: boolean;
+  discord_login_required: boolean;
+}
+
 export interface PluginStatus {
   version: string;
   system: SystemIdentity;
@@ -165,6 +177,7 @@ export interface PluginStatus {
   discord: DiscordRunnerStatus;
   presence: PresenceStatus;
   notifications: NotificationsStatus;
+  accounts?: AccountsStatus;
   has_steamgriddb_api_key?: boolean;
   settings: PluginSettings;
 }

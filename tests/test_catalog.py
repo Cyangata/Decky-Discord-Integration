@@ -34,6 +34,7 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                     {
                         "id": "1382615456007061514",
                         "name": "Stellar Blade",
+                        "icon": "a1b2c3d4e5f67890abcdef",
                         "aliases": [],
                         "third_party_skus": [],
                     },
@@ -54,6 +55,10 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
 
             cid2, src2 = await cat2.resolve_for_game("3564860", "Stellar Blade™ Demo")
             self.assertEqual((cid2, src2), ("1382615456007061514", "catalog_title"))
+            self.assertEqual(
+                cat2.resolve_icon_url(cid2),
+                "https://cdn.discordapp.com/app-icons/1382615456007061514/a1b2c3d4e5f67890abcdef.png?size=512",
+            )
 
             cid3, src3 = await cat2.resolve_for_game("99999999", "My Custom Indie Game")
             self.assertEqual((cid3, src3), (OFFICIAL_STEAM_APP_ID, "catalog_steam_fallback"))

@@ -15,8 +15,15 @@ const ES_STRINGS = {
   loadingTitle: "Conectando...",
   loadingDesc: "Cargando Decky Discord Integration",
   discordNotConnected: "Discord cerrado",
-  discordRunningNoUser: "Discord conectado",
+  discordNoAccount: "Sin sesión en Discord",
+  discordRunningNoUser: "Conectando a Discord...",
   discordDisabled: "Integración desactivada",
+  discordLoginRequiredTitle: "Sin sesión en Discord",
+  discordLoginRequiredBody:
+    "Abre Discord en Modo Escritorio e inicia sesión para activar notificaciones y Rich Presence.",
+  flathubMissingTitle: "Flathub no detectado",
+  flathubMissingBody:
+    "No se detectó Flathub en este sistema. Instala Discord desde Flathub en Modo Escritorio.",
 
   // App card & Home Menu
   homeMenuTitle: "Menú de inicio",
@@ -135,8 +142,15 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   loadingTitle: "Connecting...",
   loadingDesc: "Loading Decky Discord Integration",
   discordNotConnected: "Discord closed",
-  discordRunningNoUser: "Discord connected",
+  discordNoAccount: "Discord not signed in",
+  discordRunningNoUser: "Connecting to Discord...",
   discordDisabled: "Integration disabled",
+  discordLoginRequiredTitle: "Discord not signed in",
+  discordLoginRequiredBody:
+    "Open Discord in Desktop Mode and sign in to enable notifications and Rich Presence.",
+  flathubMissingTitle: "Flathub not detected",
+  flathubMissingBody:
+    "Flathub was not detected on this system. Install Discord from Flathub in Desktop Mode.",
 
   homeMenuTitle: "Home Menu",
   homeMenuIdleSubtitle: "No application is running right now",

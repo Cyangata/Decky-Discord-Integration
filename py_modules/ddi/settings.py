@@ -138,8 +138,7 @@ class PluginSettings:
     suppress_discord_sounds: bool = True
     notification_rate_limit_ms: int = 1200
 
-    # 4. QAM & System
-    dedicated_qam_tab: bool = True
+    # 4. System
     show_ram_usage: bool = False
     include_prereleases: bool = False
 
@@ -243,7 +242,6 @@ class PluginSettings:
             notification_duration_ms=_int_clamped("notification_duration_ms", 2000, 15000),
             suppress_discord_sounds=_bool("suppress_discord_sounds"),
             notification_rate_limit_ms=_int_clamped("notification_rate_limit_ms", 250, 10000),
-            dedicated_qam_tab=_bool("dedicated_qam_tab"),
             show_ram_usage=_bool("show_ram_usage"),
             include_prereleases=_bool("include_prereleases"),
         )

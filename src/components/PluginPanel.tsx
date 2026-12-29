@@ -1,7 +1,6 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import {
   ButtonItem,
-  ConfirmModal,
   DropdownItem,
   Field,
   PanelSection,
@@ -10,7 +9,6 @@ import {
   SliderField,
   TextField,
   ToggleField,
-  showModal,
 } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { FaExclamationCircle, FaGamepad } from "react-icons/fa";
@@ -39,11 +37,9 @@ import {
 import {
   openGalaxiaGataSteamProfile,
   showEasterEggToast,
-  triggerSteamSoftRestart,
+  showSilentInfoToast,
 } from "../utils/notifications";
-import { writeStoredQamTabPreference } from "../utils/qamTab";
-import { ProjectGamepadIcon } from "./MonochromeIcons";
-import { ColorPlatformBadge } from "./PlatformLogos";
+import { PlatformIconBySlug, ProjectGamepadIcon } from "./MonochromeIcons";
 
 type LocalQuickMode = "hide_app" | "dnd" | "active";
 
@@ -69,10 +65,9 @@ function sanitizeTagInput(raw: string): string {
 
 export const PluginPanel: FC = () => {
   const [status, setStatus] = useState<PluginStatus | null>(null);
-  const [busy, setBusy] = useState<boolean>(false);
+  const [actionBusy, setActionBusy] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string>("");
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
-  const [showSoftRestartBtn, setShowSoftRestartBtn] = useState<boolean>(false);
   const [gameArtErrorUrl, setGameArtErrorUrl] = useState<string>("");
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
 
@@ -92,6 +87,8 @@ export const PluginPanel: FC = () => {
 
   const draftsInitializedRef = useRef<boolean>(false);
   const noUpdatePressCountRef = useRef<number>(0);
+  const steamNoAccountToastedRef = useRef<boolean>(false);
+  const discordLoginToastedRef = useRef<boolean>(false);
 
   const syncDraftsFromSettings = (s: PluginSettings) => {
     setPronounsDraft(s.user_pronouns || "");
@@ -134,6 +131,33 @@ export const PluginPanel: FC = () => {
     };
   }, [refreshStatus]);
 
+  // One-shot (non-looping) silent toast notices when Steam or Discord account is not signed in
+  const steamLoggedIn = status?.accounts?.steam_logged_in ?? true;
+  const discordLoginRequired = Boolean(status?.accounts?.discord_login_required);
+  useEffect(() => {
+    if (!status) return;
+    if (!steamLoggedIn) {
+      if (!steamNoAccountToastedRef.current) {
+        steamNoAccountToastedRef.current = true;
+        showSilentInfoToast(t("noSteamAccountTitle"), t("noSteamAccountBody"));
+      }
+    } else {
+      steamNoAccountToastedRef.current = false;
+    }
+  }, [status, steamLoggedIn]);
+
+  useEffect(() => {
+    if (!status) return;
+    if (discordLoginRequired) {
+      if (!discordLoginToastedRef.current) {
+        discordLoginToastedRef.current = true;
+        showSilentInfoToast(t("discordLoginRequiredTitle"), t("discordLoginRequiredBody"));
+      }
+    } else if (status.accounts?.discord_logged_in) {
+      discordLoginToastedRef.current = false;
+    }
+  }, [status, discordLoginRequired]);
+
   // Live 1-second timer only while an application is running
   const activeStartTs = status?.presence?.current_game?.started_at || 0;
   useEffect(() => {
@@ -145,22 +169,25 @@ export const PluginPanel: FC = () => {
     return () => window.clearInterval(tick);
   }, [activeStartTs]);
 
+  /**
+   * Non-blocking optimistic settings patch: updates UI state immediately and
+   * never disables DropdownItem/ToggleField while Steam's FocusNav closes popups,
+   * preventing Steam GamepadUI focus deadlocks/hangs.
+   */
   const patchSettings = async (patch: Partial<PluginSettings>) => {
-    setBusy(true);
     setFeedback("");
+    setStatus((prev) =>
+      prev ? { ...prev, settings: { ...prev.settings, ...patch } } : prev
+    );
     try {
       const saved = await apiUpdateSettings(patch);
-      if (typeof patch.dedicated_qam_tab === "boolean") {
-        writeStoredQamTabPreference(patch.dedicated_qam_tab);
-      }
       if (patch.user_pronouns !== undefined || patch.user_tag !== undefined) {
         syncDraftsFromSettings(saved);
       }
-      await refreshStatus();
+      setStatus((prev) => (prev ? { ...prev, settings: { ...prev.settings, ...saved } } : prev));
     } catch (err) {
       setFeedback(String(err));
-    } finally {
-      setBusy(false);
+      void refreshStatus();
     }
   };
 
@@ -173,7 +200,6 @@ export const PluginPanel: FC = () => {
 
   const commitLocalMode = useCallback(
     async (mode: LocalQuickMode) => {
-      setBusy(true);
       setFeedback("");
       try {
         if (mode === "active") {
@@ -195,8 +221,6 @@ export const PluginPanel: FC = () => {
         await refreshStatus();
       } catch (err) {
         setFeedback(String(err));
-      } finally {
-        setBusy(false);
       }
     },
     [refreshStatus]
@@ -251,7 +275,7 @@ export const PluginPanel: FC = () => {
 
   const handleToggleDiscord = async () => {
     if (!status) return;
-    setBusy(true);
+    setActionBusy(true);
     setFeedback("");
     try {
       const res = status.discord.running ? await apiStopDiscord() : await apiStartDiscord();
@@ -262,12 +286,12 @@ export const PluginPanel: FC = () => {
     } catch (err) {
       setFeedback(String(err));
     } finally {
-      setBusy(false);
+      setActionBusy(false);
     }
   };
 
   const handleInstallDiscordFlatpak = async () => {
-    setBusy(true);
+    setActionBusy(true);
     setFeedback("");
     try {
       const res = await apiInstallDiscordFlatpak();
@@ -278,17 +302,17 @@ export const PluginPanel: FC = () => {
     } catch (err) {
       setFeedback(String(err));
     } finally {
-      setBusy(false);
+      setActionBusy(false);
     }
   };
 
   const handleCancelDiscordInstall = async () => {
-    setBusy(true);
+    setActionBusy(true);
     try {
       await apiCancelDiscordFlatpakInstall();
       await refreshStatus();
     } finally {
-      setBusy(false);
+      setActionBusy(false);
     }
   };
 
@@ -358,21 +382,6 @@ export const PluginPanel: FC = () => {
     }
   };
 
-  const handleSoftRestartRequest = () => {
-    showModal(
-      <ConfirmModal
-        strTitle={t("softRestartConfirmTitle")}
-        strDescription={t("softRestartConfirmDesc")}
-        strOKButtonText={t("softRestartConfirmOk")}
-        strCancelButtonText={t("softRestartConfirmCancel")}
-        bDestructiveWarning={true}
-        onOK={() => {
-          triggerSteamSoftRestart();
-        }}
-      />
-    );
-  };
-
   const handleFooterEasterEggClick = () => {
     showEasterEggToast();
     window.setTimeout(() => openGalaxiaGataSteamProfile(), 180);
@@ -394,15 +403,22 @@ export const PluginPanel: FC = () => {
   const committedMode = getCommittedLocalMode();
   const displayedMode = pendingMode ?? committedMode;
   const displayedModeIdx = MODE_ORDER.indexOf(displayedMode);
-  const sliderDisabled = busy || !integrationEnabled || isDesktopMode;
+  const sliderDisabled = !integrationEnabled || isDesktopMode;
 
-  const modeDotColor = !integrationEnabled || !discord.running
-    ? "var(--gpSystemLightGrey, #80848E)"
-    : displayedMode === "active"
-      ? "var(--gpColor-Green, #23A55A)"
-      : displayedMode === "dnd"
-        ? "var(--gpColor-Red, #F23F43)"
-        : "var(--gpSystemLightGrey, #80848E)";
+  const discordLoggedIn = Boolean(
+    status.accounts?.discord_logged_in ?? presence.discord_logged_in
+  );
+
+  const modeDotColor =
+    !integrationEnabled || !discord.running
+      ? "var(--gpSystemLightGrey, #80848E)"
+      : !discordLoggedIn
+        ? "var(--gpColor-Yellow, #F0B232)"
+        : displayedMode === "active"
+          ? "var(--gpColor-Green, #23A55A)"
+          : displayedMode === "dnd"
+            ? "var(--gpColor-Red, #F23F43)"
+            : "var(--gpSystemLightGrey, #80848E)";
 
   const modeDescription =
     displayedMode === "active"
@@ -413,9 +429,13 @@ export const PluginPanel: FC = () => {
 
   const displayUsername = !integrationEnabled
     ? t("discordDisabled")
-    : discord.running
-      ? presence.discord_display_name || presence.discord_user || t("discordRunningNoUser")
-      : t("discordNotConnected");
+    : !discord.running
+      ? t("discordNotConnected")
+      : discordLoggedIn
+        ? presence.discord_display_name || presence.discord_user || t("discordRunningNoUser")
+        : discordLoginRequired
+          ? t("discordNoAccount")
+          : t("discordRunningNoUser");
 
   const cleanPronouns = (settings.user_pronouns || "").trim();
   const cleanTag = sanitizeTagInput(settings.user_tag || "");
@@ -426,12 +446,49 @@ export const PluginPanel: FC = () => {
     settings.show_game_icon && gameIconUrl && gameIconUrl !== gameArtErrorUrl
   );
 
-  const platformLabel = presence.preview.platform_label || system.distro_name;
-  const platformSlug = presence.preview.platform_icon_slug || system.distro_icon_slug;
+  const platformLabel =
+    settings.presence_mode === "distro"
+      ? system.distro_name
+      : settings.presence_mode === "steamos"
+        ? "SteamOS"
+        : settings.presence_mode === "bazzite"
+          ? "Bazzite"
+          : settings.presence_mode === "steam_deck"
+            ? "Steam Deck"
+            : settings.presence_mode === "steam_machine"
+              ? "Steam Machine"
+              : settings.presence_mode === "htpc"
+                ? "HTPC"
+                : settings.presence_mode === "linux"
+                  ? "Linux"
+                  : presence.preview.platform_label || system.distro_name;
+
+  const platformSlug =
+    settings.presence_mode === "distro"
+      ? system.distro_icon_slug
+      : settings.presence_mode === "steamos"
+        ? "steamos"
+        : settings.presence_mode === "bazzite"
+          ? "bazzite"
+          : settings.presence_mode === "steam_deck"
+            ? "steam-deck"
+            : settings.presence_mode === "steam_machine"
+              ? "steam-machine"
+              : settings.presence_mode === "htpc"
+                ? "htpc"
+                : settings.presence_mode === "linux"
+                  ? "linux"
+                  : presence.preview.platform_icon_slug || system.distro_icon_slug;
+
   const showPlatformDecor = settings.presence_mode !== "app_only";
   const currentActivity = (presence.current_activity || "").trim();
   const installer = discord.installer;
   const showInstallerBlock = !discord.flatpak_installed || Boolean(installer && installer.active);
+  const flathubMissing =
+    !discord.flatpak_installed &&
+    (installer?.state === "flathub_missing" ||
+      discord.flatpak_available === false ||
+      discord.flathub_configured === false);
 
   const platformOptions: Array<{ data: PresenceMode; label: string }> = [
     { data: "distro", label: t("platformAutoDetected", { distro: system.distro_name }) },
@@ -457,15 +514,28 @@ export const PluginPanel: FC = () => {
     boxSizing: "border-box" as const,
   };
 
+  const alertCardStyle = {
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box" as const,
+    margin: "4px 0 10px 0",
+    padding: "10px 12px",
+    borderRadius: "6px",
+    borderLeft: "4px solid var(--gpColor-Yellow, #F0B232)",
+    background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+  };
+
   return (
     <div style={{ paddingBottom: "16px", boxSizing: "border-box", width: "100%" }}>
-      {/* 2. Master Switch: "Apagar" when ON, "Encender" when OFF */}
+      {/* Master Switch: "Apagar" when ON, "Encender" when OFF */}
       <PanelSection>
         <PanelSectionRow>
           <ToggleField
             label={integrationEnabled ? t("masterSwitchTurnOff") : t("masterSwitchTurnOn")}
             checked={integrationEnabled}
-            disabled={busy}
             onChange={(val) => void patchSettings({ integration_enabled: val })}
           />
         </PanelSectionRow>
@@ -529,7 +599,7 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
-        {/* 3 & 4. Full Steam capsule (72x108, 2:3, +55% larger, uncropped) + bottom-right platform logo */}
+        {/* Full Steam capsule (72x108, 2:3, uncropped) + monochrome platform logo in bottom-right */}
         <PanelSectionRow>
           <div
             style={{
@@ -595,24 +665,27 @@ export const PluginPanel: FC = () => {
                 </div>
               )}
 
-              {/* Platform logo in bottom-right corner of the capsule */}
+              {/* Monochrome platform logo in bottom-right corner of the capsule */}
               {showPlatformDecor && (
                 <div
                   style={{
                     position: "absolute",
                     right: "-6px",
                     bottom: "-6px",
-                    width: "30px",
-                    height: "30px",
+                    width: "28px",
+                    height: "28px",
                     borderRadius: "50%",
+                    background: "#18191C",
+                    border: "1.5px solid #FFFFFF",
+                    color: "#FFFFFF",
                     zIndex: 2,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    filter: "drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6))",
+                    boxSizing: "border-box",
                   }}
                 >
-                  <ColorPlatformBadge slug={platformSlug} size={30} />
+                  <PlatformIconBySlug slug={platformSlug} size={18} />
                 </div>
               )}
             </div>
@@ -710,24 +783,112 @@ export const PluginPanel: FC = () => {
           </PanelSectionRow>
         )}
 
-        {/* 6. Desktop Mode notice: strictly within margins + clear breathing room below */}
+        {/* Steam account not signed in warning */}
+        {!steamLoggedIn && (
+          <PanelSectionRow>
+            <div style={alertCardStyle}>
+              <FaExclamationCircle
+                size={18}
+                style={{ color: "var(--gpColor-Yellow, #F0B232)", flexShrink: 0 }}
+              />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    color: "var(--gpSystemLightestGrey, #F2F3F5)",
+                    lineHeight: 1.3,
+                  }}
+                >
+                  {t("noSteamAccountTitle")}
+                </div>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "var(--gpSystemLightGrey, #C4C9CE)",
+                    lineHeight: 1.35,
+                    marginTop: "2px",
+                  }}
+                >
+                  {t("noSteamAccountBody")}
+                </div>
+              </div>
+            </div>
+          </PanelSectionRow>
+        )}
+
+        {/* Discord not signed in warning */}
+        {integrationEnabled && discordLoginRequired && (
+          <PanelSectionRow>
+            <div style={alertCardStyle}>
+              <FaExclamationCircle
+                size={18}
+                style={{ color: "var(--gpColor-Yellow, #F0B232)", flexShrink: 0 }}
+              />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    color: "var(--gpSystemLightestGrey, #F2F3F5)",
+                    lineHeight: 1.3,
+                  }}
+                >
+                  {t("discordLoginRequiredTitle")}
+                </div>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "var(--gpSystemLightGrey, #C4C9CE)",
+                    lineHeight: 1.35,
+                    marginTop: "2px",
+                  }}
+                >
+                  {t("discordLoginRequiredBody")}
+                </div>
+              </div>
+            </div>
+          </PanelSectionRow>
+        )}
+
+        {/* Flathub missing notice */}
+        {integrationEnabled && flathubMissing && !installer?.active && (
+          <PanelSectionRow>
+            <div style={alertCardStyle}>
+              <FaExclamationCircle
+                size={18}
+                style={{ color: "var(--gpColor-Yellow, #F0B232)", flexShrink: 0 }}
+              />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    color: "var(--gpSystemLightestGrey, #F2F3F5)",
+                    lineHeight: 1.3,
+                  }}
+                >
+                  {t("flathubMissingTitle")}
+                </div>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "var(--gpSystemLightGrey, #C4C9CE)",
+                    lineHeight: 1.35,
+                    marginTop: "2px",
+                  }}
+                >
+                  {installer?.message || t("flathubMissingBody")}
+                </div>
+              </div>
+            </div>
+          </PanelSectionRow>
+        )}
+
+        {/* Desktop Mode notice: strictly within margins + clear breathing room below */}
         {isDesktopMode && (
           <PanelSectionRow>
-            <div
-              style={{
-                width: "100%",
-                maxWidth: "100%",
-                boxSizing: "border-box",
-                margin: "4px 0 12px 0",
-                padding: "10px 12px",
-                borderRadius: "6px",
-                borderLeft: "4px solid var(--gpColor-Yellow, #F0B232)",
-                background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-              }}
-            >
+            <div style={{ ...alertCardStyle, margin: "4px 0 12px 0" }}>
               <FaExclamationCircle
                 size={20}
                 style={{ color: "var(--gpColor-Yellow, #F0B232)", flexShrink: 0 }}
@@ -778,7 +939,7 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
-        {/* 8. 3-position slider (Hide App | Do Not Disturb | Active) with clean non-overlapping labels */}
+        {/* 3-position slider (bottomSeparator="none" so no line cuts through the labels) */}
         <PanelSectionRow>
           <div
             style={{
@@ -796,6 +957,7 @@ export const PluginPanel: FC = () => {
               step={1}
               notchCount={3}
               notchTicksVisible={true}
+              bottomSeparator="none"
               disabled={sliderDisabled}
               onChange={(val) => {
                 const idx = Math.max(0, Math.min(2, Math.round(val)));
@@ -810,7 +972,8 @@ export const PluginPanel: FC = () => {
                 display: "grid",
                 gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.85fr)",
                 columnGap: "8px",
-                marginTop: "-2px",
+                marginTop: "-4px",
+                paddingBottom: "8px",
                 width: "100%",
                 boxSizing: "border-box",
               }}
@@ -848,7 +1011,8 @@ export const PluginPanel: FC = () => {
             {isModeChanging && (
               <div
                 style={{
-                  marginTop: "6px",
+                  marginTop: "2px",
+                  marginBottom: "6px",
                   fontSize: "11px",
                   fontWeight: 600,
                   color: "var(--gpStoreBlue, #1A9FFF)",
@@ -861,17 +1025,19 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
-        {/* 5 & 7. Yellow disclaimer below slider (replaces the removed "Discord está cerrado..." warning) */}
+        {/* Clean separator below slider labels + centered yellow disclaimer with breathing room */}
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
               maxWidth: "100%",
               boxSizing: "border-box",
-              paddingTop: "6px",
+              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+              padding: "10px 4px 2px 4px",
               fontSize: "10.5px",
               color: "var(--gpColor-Yellow, #F0B232)",
               lineHeight: 1.35,
+              textAlign: "center",
               opacity: 0.92,
             }}
           >
@@ -897,9 +1063,11 @@ export const PluginPanel: FC = () => {
                 width: "100%",
                 maxWidth: "100%",
                 boxSizing: "border-box",
+                paddingTop: "4px",
                 fontSize: "11px",
                 color: "var(--gpColor-Yellow, #F0B232)",
                 lineHeight: 1.35,
+                textAlign: "center",
               }}
             >
               {feedback}
@@ -908,12 +1076,13 @@ export const PluginPanel: FC = () => {
         )}
       </PanelSection>
 
-      {/* 9. ACTUALIZACIONES — Installs if update available; 3 up-to-date presses reveal Advanced Options */}
+      {/* ACTUALIZACIONES — Installs if update available; 3 up-to-date presses reveal Advanced Options */}
       <PanelSection title={t("updatesSectionTitle")}>
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            disabled={busy || updateChecking || updateInstalling}
+            bottomSeparator="none"
+            disabled={actionBusy || updateChecking || updateInstalling}
             onClick={() => void handleUpdateButtonClick()}
           >
             {updateInstalling
@@ -931,6 +1100,7 @@ export const PluginPanel: FC = () => {
                 width: "100%",
                 maxWidth: "100%",
                 boxSizing: "border-box",
+                padding: "8px 4px 2px 4px",
                 fontSize: "11px",
                 color: "var(--gpSystemLightGrey, #B5BAC1)",
                 lineHeight: 1.35,
@@ -964,7 +1134,11 @@ export const PluginPanel: FC = () => {
               <Field
                 label="Discord (Flatpak)"
                 description={
-                  discord.running ? t("discordStateRunning") : t("discordStateClosed")
+                  !discord.flatpak_installed
+                    ? t("flathubMissingTitle")
+                    : discord.running
+                      ? t("discordStateRunning")
+                      : t("discordStateClosed")
                 }
               />
             </PanelSectionRow>
@@ -973,7 +1147,7 @@ export const PluginPanel: FC = () => {
               <ButtonItem
                 layout="below"
                 disabled={
-                  busy ||
+                  actionBusy ||
                   isDesktopMode ||
                   !integrationEnabled ||
                   (!discord.flatpak_installed && !discord.running)
@@ -989,7 +1163,6 @@ export const PluginPanel: FC = () => {
                 label={t("autoStartDiscordLabel")}
                 description={t("autoStartDiscordDesc")}
                 checked={settings.auto_start_discord}
-                disabled={busy}
                 onChange={(val) => void patchSettings({ auto_start_discord: val })}
               />
             </PanelSectionRow>
@@ -1004,7 +1177,7 @@ export const PluginPanel: FC = () => {
                 <PanelSectionRow>
                   <ButtonItem
                     layout="below"
-                    disabled={busy}
+                    disabled={actionBusy}
                     onClick={() =>
                       void (installer?.active
                         ? handleCancelDiscordInstall()
@@ -1029,7 +1202,6 @@ export const PluginPanel: FC = () => {
                 label={t("reportHomeMenuLabel")}
                 description={t("reportHomeMenuDesc")}
                 checked={settings.report_home_menu}
-                disabled={busy}
                 onChange={(val) => void patchSettings({ report_home_menu: val })}
               />
             </PanelSectionRow>
@@ -1039,7 +1211,6 @@ export const PluginPanel: FC = () => {
                 label={t("platformSelectorLabel")}
                 rgOptions={platformOptions}
                 selectedOption={settings.presence_mode}
-                disabled={busy}
                 onChange={(opt) =>
                   void patchSettings({ presence_mode: opt.data as PresenceMode })
                 }
@@ -1067,7 +1238,7 @@ export const PluginPanel: FC = () => {
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                disabled={busy}
+                disabled={actionBusy}
                 onClick={async () => {
                   await patchSettings({
                     user_pronouns: pronounsDraft.trim(),
@@ -1081,35 +1252,13 @@ export const PluginPanel: FC = () => {
             </PanelSectionRow>
           </PanelSection>
 
-          {/* C. Sistema */}
+          {/* C. Sistema ("Añadir a QAM" deprecated) */}
           <PanelSection title={t("advSystemSection")}>
-            <PanelSectionRow>
-              <ToggleField
-                label={t("addToQamLabel")}
-                description={t("addToQamDesc")}
-                checked={settings.dedicated_qam_tab}
-                disabled={busy}
-                onChange={async (val) => {
-                  await patchSettings({ dedicated_qam_tab: val });
-                  setShowSoftRestartBtn(true);
-                }}
-              />
-            </PanelSectionRow>
-
-            {showSoftRestartBtn && (
-              <PanelSectionRow>
-                <ButtonItem layout="below" disabled={busy} onClick={handleSoftRestartRequest}>
-                  {t("softRestartSteamBtn")}
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-
             <PanelSectionRow>
               <ToggleField
                 label={t("includePrereleasesLabel")}
                 description={t("includePrereleasesDesc")}
                 checked={settings.include_prereleases}
-                disabled={busy}
                 onChange={(val) => void patchSettings({ include_prereleases: val })}
               />
             </PanelSectionRow>
@@ -1117,7 +1266,7 @@ export const PluginPanel: FC = () => {
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                disabled={busy || updateChecking || updateInstalling}
+                disabled={actionBusy || updateChecking || updateInstalling}
                 onClick={() => void handleInstallUpdate(true)}
               >
                 {t("reinstallLatestBtn")}
@@ -1127,14 +1276,14 @@ export const PluginPanel: FC = () => {
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                disabled={busy}
+                disabled={actionBusy}
                 onClick={async () => {
-                  setBusy(true);
+                  setActionBusy(true);
                   try {
                     await apiReconnectIpc();
                     await refreshStatus();
                   } finally {
-                    setBusy(false);
+                    setActionBusy(false);
                   }
                 }}
               >
@@ -1145,14 +1294,14 @@ export const PluginPanel: FC = () => {
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                disabled={busy}
+                disabled={actionBusy}
                 onClick={async () => {
-                  setBusy(true);
+                  setActionBusy(true);
                   try {
                     const res = await apiSendTestNotification();
                     if (!res.ok && res.message) setFeedback(res.message);
                   } finally {
-                    setBusy(false);
+                    setActionBusy(false);
                   }
                 }}
               >
@@ -1163,16 +1312,15 @@ export const PluginPanel: FC = () => {
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                disabled={busy}
+                disabled={actionBusy}
                 onClick={async () => {
-                  setBusy(true);
+                  setActionBusy(true);
                   try {
                     const reset = await apiResetSettings();
-                    writeStoredQamTabPreference(Boolean(reset.dedicated_qam_tab));
                     syncDraftsFromSettings(reset);
                     await refreshStatus();
                   } finally {
-                    setBusy(false);
+                    setActionBusy(false);
                   }
                 }}
               >
@@ -1189,7 +1337,7 @@ export const PluginPanel: FC = () => {
         </>
       )}
 
-      {/* 10. Exact legal notice + non-focusable touch/mouse-only version footer (Easter Egg) */}
+      {/* Exact legal notice + non-focusable touch/mouse-only version footer (Easter Egg) */}
       <PanelSection>
         <PanelSectionRow>
           <div

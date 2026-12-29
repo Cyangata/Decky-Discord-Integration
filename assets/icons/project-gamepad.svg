@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <circle cx="256" cy="256" r="240" fill="#18191C" stroke="#FFFFFF" stroke-width="14"/>
+  <!-- Original monochrome project gamepad emblem (fallback when an app has no cover art) -->
+  <path
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    fill="#FFFFFF"
+    d="M174 150 C142 150 118 174 108 208 L86 288 C76 326 92 360 122 372 C146 380 170 370 188 346 L208 320 C215 312 225 306 236 306 H276 C287 306 297 312 304 320 L324 346 C342 370 366 380 390 372 C420 360 436 326 426 288 L404 208 C394 174 370 150 338 150 C316 150 300 160 282 166 H230 C212 160 196 150 174 150 Z M168 206 H188 V234 H216 V254 H188 V282 H168 V254 H140 V234 H168 V206 Z M236 202 A10 10 0 1 0 236 222 A10 10 0 1 0 236 202 Z M276 202 A10 10 0 1 0 276 222 A10 10 0 1 0 276 202 Z M354 204 A20 20 0 1 0 354 244 A20 20 0 1 0 354 204 Z M316 246 A20 20 0 1 0 316 286 A20 20 0 1 0 316 246 Z"
+  />
+</svg>

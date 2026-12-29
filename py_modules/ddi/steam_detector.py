@@ -109,6 +109,40 @@ class SteamProcessDetector:
         self._libs_cache: Optional[List[str]] = None
         self._libs_cache_ts: float = 0.0
 
+    def detect_steam_logged_in(self) -> Optional[bool]:
+        """
+        Inspect Steam's local non-sensitive `config/loginusers.vdf` metadata to
+        check whether a Steam account has an active most-recent session.
+        Returns True/False when VDF exists, or None if Steam config is absent.
+        """
+        candidates = (
+            os.path.join(self.user_home, ".local", "share", "Steam", "config", "loginusers.vdf"),
+            os.path.join(self.user_home, ".steam", "steam", "config", "loginusers.vdf"),
+            os.path.join(
+                self.user_home,
+                ".var",
+                "app",
+                "com.valvesoftware.Steam",
+                ".local",
+                "share",
+                "Steam",
+                "config",
+                "loginusers.vdf",
+            ),
+        )
+        for path in candidates:
+            if not os.path.isfile(path):
+                continue
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    content = fh.read()
+                if re.search(r'"MostRecent"\s+"1"', content, flags=re.IGNORECASE):
+                    return True
+                return False
+            except OSError:
+                continue
+        return None
+
     def _steam_library_dirs(self) -> List[str]:
         now = time.monotonic()
         if (

@@ -85,8 +85,11 @@ class Plugin:
         self._steam_detector: Optional[SteamProcessDetector] = None
         self._updater: Optional[PluginUpdater] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
+        self._reconcile_task: Optional[asyncio.Task[None]] = None
         self._background_tasks: Set[asyncio.Task[Any]] = set()
         self._frontend_game_active: bool = False
+        self._steam_logged_in_frontend: Optional[bool] = None
+        self._discord_unlogged_since: float = 0.0
         self._last_session: SessionInfo = SessionInfo(
             mode="unknown", desktop_env="Linux", reason="init"
         )
@@ -139,8 +142,10 @@ class Plugin:
         self._launcher = DiscordBackgroundLauncher(logger=self._logger)
         self._flatpak_installer = FlatpakDiscordInstaller(
             is_installed_fn=self._is_discord_flatpak_installed,
+            is_flathub_configured_fn=self._is_flathub_configured,
             on_status_change=self._emit_status_update,
             on_installed=self._on_discord_flatpak_installed,
+            runtime_dir=runtime_dir,
             logger=self._logger,
         )
         self._notifications = NotificationBridge(
@@ -162,6 +167,34 @@ class Plugin:
             return False
         found = await self._launcher.discover_flatpaks(force_refresh=True)
         return len(found) > 0
+
+    async def _is_flathub_configured(self) -> bool:
+        if not self._launcher:
+            return False
+        return await self._launcher.check_flathub_configured(force_refresh=True)
+
+    async def _check_and_autoinstall_discord_flatpak(self) -> None:
+        """
+        Verify whether Flatpak Discord is installed on startup; if missing (or an
+        earlier install was interrupted by a reboot/power cut), launch resilient
+        Flathub installation automatically (or flag flathub_missing).
+        """
+        if not self._running or not self._settings_mgr or not self._flatpak_installer:
+            return
+        if not self._settings_mgr.current.integration_enabled:
+            return
+        try:
+            installed = await self._is_discord_flatpak_installed()
+            if installed:
+                self._flatpak_installer._clear_marker()
+                return
+            self._logger.info(
+                "Flatpak Discord missing on startup (interrupted=%s); triggering resilient Flathub check/install.",
+                self._flatpak_installer.has_interrupted_install(),
+            )
+            await self._flatpak_installer.start()
+        except Exception as exc:
+            self._logger.debug("Auto-install startup check error: %s", exc)
 
     async def _on_discord_flatpak_installed(self) -> None:
         if not self._running or not self._settings_mgr or not self._launcher:
@@ -481,6 +514,13 @@ class Plugin:
                     name="ddi-boot-discord-start",
                 )
 
+        # Verify Flatpak Discord availability and auto-install/resume if missing
+        if settings.integration_enabled:
+            self._spawn_bg_task(
+                self._check_and_autoinstall_discord_flatpak(),
+                name="ddi-boot-flatpak-check",
+            )
+
         # Warm Discord's official detectable games catalog in background (tracked task)
         if self._catalog is not None:
             self._spawn_bg_task(self._catalog.ensure_loaded(), name="ddi-catalog-warm")
@@ -496,6 +536,14 @@ class Plugin:
         if self._background_tasks:
             await asyncio.gather(*self._background_tasks, return_exceptions=True)
             self._background_tasks.clear()
+
+        if self._reconcile_task and not self._reconcile_task.done():
+            self._reconcile_task.cancel()
+            try:
+                await self._reconcile_task
+            except asyncio.CancelledError:
+                pass
+            self._reconcile_task = None
 
         if self._supervisor_task:
             self._supervisor_task.cancel()
@@ -585,14 +633,40 @@ class Plugin:
             await self._presence.ensure_connected(updated)
         await self._presence.sync(updated)
 
+    def _schedule_reconcile(self, prev: Any, updated: Any) -> None:
+        """
+        Run slow IPC/network/Flatpak reconciliation in a coalesced background task
+        so `update_settings()` returns immediately and NEVER freezes Steam GamepadUI
+        (especially when changing dropdowns in Advanced Options).
+        """
+        if self._reconcile_task and not self._reconcile_task.done():
+            self._reconcile_task.cancel()
+
+        async def _worker() -> None:
+            try:
+                await self._apply_settings_side_effects(prev, updated)
+                await self._emit_status_update()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._logger.debug("Background settings reconcile warning: %s", exc)
+
+        self._reconcile_task = asyncio.create_task(_worker(), name="ddi-reconcile-settings")
+
     async def update_settings(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         self._ensure_initialized()
         assert self._settings_mgr is not None
 
         prev = self._settings_mgr.current
         updated = self._settings_mgr.update(patch)
-        await self._apply_settings_side_effects(prev, updated)
-        await self._emit_status_update()
+        # In running Decky session, reconcile asynchronously so dropdown/toggle RPCs
+        # return in <5ms; in standalone unit tests without supervisor loop, apply inline
+        # when not running or schedule cleanly when running.
+        if self._running:
+            self._schedule_reconcile(prev, updated)
+        else:
+            await self._apply_settings_side_effects(prev, updated)
+            await self._emit_status_update()
         return updated.to_dict()
 
     async def reset_settings(self) -> Dict[str, Any]:
@@ -601,9 +675,18 @@ class Plugin:
 
         prev = self._settings_mgr.current
         updated = self._settings_mgr.reset()
-        await self._apply_settings_side_effects(prev, updated)
-        await self._emit_status_update()
+        if self._running:
+            self._schedule_reconcile(prev, updated)
+        else:
+            await self._apply_settings_side_effects(prev, updated)
+            await self._emit_status_update()
         return updated.to_dict()
+
+    async def report_steam_account(self, logged_in: bool) -> Dict[str, Any]:
+        self._ensure_initialized()
+        self._steam_logged_in_frontend = bool(logged_in)
+        await self._emit_status_update()
+        return {"ok": True, "steam_logged_in": self._steam_logged_in_frontend}
 
     async def get_status(self) -> Dict[str, Any]:
         self._ensure_initialized()
@@ -628,13 +711,54 @@ class Plugin:
         if self._flatpak_installer is not None:
             discord_status["installer"] = self._flatpak_installer.get_status()
 
+        presence_status = self._presence.get_status(settings)
+        discord_logged_in = bool(presence_status.get("discord_logged_in"))
+        now_mono = time.monotonic()
+        if discord_status.get("running") and not discord_logged_in:
+            if self._discord_unlogged_since <= 0.0:
+                self._discord_unlogged_since = now_mono
+        else:
+            self._discord_unlogged_since = 0.0
+
+        installer_needs_login = bool(
+            (discord_status.get("installer") or {}).get("needs_first_login")
+        )
+        discord_login_required = bool(
+            installer_needs_login
+            or (
+                discord_status.get("running")
+                and not discord_logged_in
+                and (
+                    session.is_desktop
+                    or (
+                        self._discord_unlogged_since > 0.0
+                        and (now_mono - self._discord_unlogged_since) >= 15.0
+                    )
+                )
+            )
+        )
+
+        # Steam account login status: prefer live SteamUI signal, fall back to loginusers.vdf
+        if self._steam_logged_in_frontend is not None:
+            steam_logged_in = self._steam_logged_in_frontend
+        elif self._steam_detector is not None:
+            detected_steam = self._steam_detector.detect_steam_logged_in()
+            steam_logged_in = True if detected_steam is None else detected_steam
+        else:
+            steam_logged_in = True
+
         return {
             "version": __version__,
             "system": self._identity.to_dict(),
             "session": session.to_dict(),
             "discord": discord_status,
-            "presence": self._presence.get_status(settings),
+            "presence": presence_status,
             "notifications": self._notifications.get_status(),
+            "accounts": {
+                "steam_logged_in": steam_logged_in,
+                "discord_logged_in": discord_logged_in,
+                "discord_login_required": discord_login_required,
+            },
             "has_steamgriddb_api_key": has_sgdb_key,
             "settings": safe_settings,
         }

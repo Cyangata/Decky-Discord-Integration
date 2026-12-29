@@ -1,18 +1,24 @@
 """
-Resilient, non-root Flatpak Discord auto-installer for SteamOS and Bazzite.
+Resilient, non-root Flatpak Discord auto-installer for SteamOS, Bazzite, CachyOS,
+and any Linux distribution with Flathub.
 
 Features:
   - Installs `com.discordapp.Discord` in `--user` scope from Flathub (zero root required).
-  - Automatically ensures the `flathub` `--user` remote exists.
-  - Exploits OSTree's native object-level resume when the network drops or is slow.
-  - Detects corrupted downloads/OSTree objects and runs `flatpak repair --user`
-    before automatically retrying with exponential backoff.
-  - Streams live download percentage and state to the QAM UI.
+  - Verifies free disk space (>= 600 MiB) before downloading.
+  - Detects missing `flatpak` or missing Flathub remote and guides the user to
+    install Discord from Flathub in Desktop Mode when Flathub is unavailable.
+  - Persists an install-in-progress marker in `runtime_dir` so power cuts or
+    reboots are detected on next boot and automatically resumed/repaired.
+  - Exploits OSTree's native object-level resume on slow/unstable networks and
+    runs `flatpak repair --user` automatically if corruption is detected.
+  - Streams live progress (%) without blocking the UI and prompts the user to
+    sign in to Discord in Desktop Mode upon first-time installation.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -22,6 +28,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 
 FLATHUB_REPO_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 DISCORD_FLATPAK_ID = "com.discordapp.Discord"
+MIN_FREE_DISK_BYTES = 600 * 1024 * 1024  # 600 MiB safety floor
 
 CORRUPTION_TOKENS = (
     "corrupt",
@@ -63,41 +70,100 @@ def _clean_flatpak_env() -> Dict[str, str]:
         env["LD_LIBRARY_PATH"] = orig_ld
     else:
         env.pop("LD_LIBRARY_PATH", None)
+    path_val = env.get("PATH", "")
+    for required_dir in ("/usr/local/bin", "/usr/bin", "/bin"):
+        if required_dir not in path_val.split(":"):
+            path_val = f"{path_val}:{required_dir}" if path_val else required_dir
+    env["PATH"] = path_val
     env["LC_ALL"] = "C"
     env["LANG"] = "C"
     return env
 
 
+def check_free_disk_space(
+    target_dir: Optional[str] = None,
+    min_bytes: int = MIN_FREE_DISK_BYTES,
+) -> tuple[bool, int]:
+    """Return (has_enough_space, free_bytes) for the user's Flatpak storage partition."""
+    check_path = target_dir or os.path.join(os.path.expanduser("~"), ".local", "share")
+    while check_path and not os.path.exists(check_path):
+        parent = os.path.dirname(check_path)
+        if parent == check_path:
+            break
+        check_path = parent
+    try:
+        usage = shutil.disk_usage(check_path or "/")
+        return (usage.free >= min_bytes, int(usage.free))
+    except OSError:
+        return (True, min_bytes)
+
+
 class FlatpakDiscordInstaller:
-    """Background resilient installer for Flatpak Discord with resume & repair."""
+    """Background resilient installer for Flatpak Discord with resume, disk check & repair."""
 
     def __init__(
         self,
         is_installed_fn: Callable[[], Awaitable[bool]],
+        is_flathub_configured_fn: Optional[Callable[[], Awaitable[bool]]] = None,
         on_status_change: Optional[Callable[[], Awaitable[None]]] = None,
         on_installed: Optional[Callable[[], Awaitable[None]]] = None,
+        runtime_dir: Optional[str] = None,
         which_fn: Callable[[str], Optional[str]] = shutil.which,
+        disk_space_fn: Callable[[], tuple[bool, int]] = check_free_disk_space,
         logger: Optional[logging.Logger] = None,
     ) -> None:
         self._is_installed = is_installed_fn
+        self._is_flathub_configured = is_flathub_configured_fn
         self._on_status_change = on_status_change
         self._on_installed = on_installed
+        self._runtime_dir = runtime_dir
+        self._marker_path = (
+            os.path.join(runtime_dir, "flatpak_install_in_progress.json")
+            if runtime_dir
+            else None
+        )
         self._which = which_fn
+        self._disk_space_fn = disk_space_fn
         self.logger = logger or logging.getLogger("ddi.flatpak_installer")
 
         self._task: Optional[asyncio.Task[None]] = None
         self._proc: Optional[asyncio.subprocess.Process] = None
-        self._state: str = "idle"  # idle | checking_remote | downloading | repairing | retrying | installed | error | cancelled
+        # idle | checking_remote | downloading | repairing | retrying | installed | flathub_missing | error | cancelled
+        self._state: str = "idle"
         self._progress: int = 0
         self._attempt: int = 0
         self._max_attempts: int = 10
         self._last_error: Optional[str] = None
         self._message: str = ""
+        self._needs_first_login: bool = False
         self._updated_at: float = 0.0
 
     @property
     def active(self) -> bool:
         return self._task is not None and not self._task.done()
+
+    def has_interrupted_install(self) -> bool:
+        """Detect an installation interrupted by power loss or reboot."""
+        return bool(self._marker_path and os.path.isfile(self._marker_path))
+
+    def _write_marker(self, state: str) -> None:
+        if not self._marker_path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self._marker_path), exist_ok=True)
+            with open(self._marker_path, "w", encoding="utf-8") as fh:
+                json.dump({"state": state, "ts": int(time.time())}, fh)
+        except OSError:
+            pass
+
+    def _clear_marker(self) -> None:
+        if not self._marker_path:
+            return
+        try:
+            if os.path.exists(self._marker_path):
+                os.unlink(self._marker_path)
+        except OSError:
+            pass
 
     def get_status(self) -> Dict[str, Any]:
         return {
@@ -108,6 +174,8 @@ class FlatpakDiscordInstaller:
             "max_attempts": self._max_attempts,
             "message": self._message,
             "last_error": self._last_error,
+            "needs_first_login": self._needs_first_login,
+            "interrupted_install_detected": self.has_interrupted_install(),
         }
 
     async def _notify(self) -> None:
@@ -122,14 +190,9 @@ class FlatpakDiscordInstaller:
         """Start or resume resilient Flatpak Discord installation in background."""
         if self.active:
             return {"ok": True, "already_running": True, "installer": self.get_status()}
-        if not self._which("flatpak"):
-            self._state = "error"
-            self._last_error = "flatpak no está disponible en este sistema."
-            self._message = self._last_error
-            await self._notify()
-            return {"ok": False, "error": self._last_error, "installer": self.get_status()}
 
         if await self._is_installed():
+            self._clear_marker()
             self._state = "installed"
             self._progress = 100
             self._last_error = None
@@ -137,14 +200,44 @@ class FlatpakDiscordInstaller:
             await self._notify()
             return {"ok": True, "already_installed": True, "installer": self.get_status()}
 
+        if not self._which("flatpak"):
+            self._state = "flathub_missing"
+            self._last_error = (
+                "No se detectó Flatpak/Flathub en este sistema. "
+                "Instala Discord desde Flathub en Modo Escritorio."
+            )
+            self._message = self._last_error
+            await self._notify()
+            return {"ok": False, "error": self._last_error, "installer": self.get_status()}
+
+        has_space, free_bytes = self._disk_space_fn()
+        if not has_space:
+            free_mb = round(free_bytes / (1024 * 1024))
+            self._state = "error"
+            self._last_error = (
+                f"Espacio insuficiente en disco ({free_mb} MB libres). "
+                "Se necesitan al menos 600 MB para instalar Discord."
+            )
+            self._message = self._last_error
+            await self._notify()
+            return {"ok": False, "error": self._last_error, "installer": self.get_status()}
+
+        was_interrupted = self.has_interrupted_install()
         self._max_attempts = max(1, min(20, int(max_attempts)))
         self._attempt = 0
         self._progress = 0
         self._last_error = None
+        self._needs_first_login = False
         self._state = "checking_remote"
-        self._message = "Preparando instalación de Discord (Flatpak)..."
+        self._message = (
+            "Reanudando instalación interrumpida de Discord (Flatpak)..."
+            if was_interrupted
+            else "Preparando instalación de Discord (Flatpak)..."
+        )
+        self._write_marker("starting")
         self._task = asyncio.create_task(
-            self._run_resilient_install(), name="ddi-flatpak-installer"
+            self._run_resilient_install(was_interrupted=was_interrupted),
+            name="ddi-flatpak-installer",
         )
         await self._notify()
         return {"ok": True, "started": True, "installer": self.get_status()}
@@ -255,29 +348,50 @@ class FlatpakDiscordInstaller:
         finally:
             self._proc = None
 
-    async def _run_resilient_install(self) -> None:
+    async def _ensure_flathub_remote(self) -> tuple[bool, str]:
+        """Ensure Flathub exists in `--user` scope; supports SteamOS, Bazzite, CachyOS, etc."""
+        rc_rem, out_rem = await self._run_simple(
+            "flatpak",
+            "remote-add",
+            "--user",
+            "--if-not-exists",
+            "flathub",
+            FLATHUB_REPO_URL,
+            timeout=45.0,
+        )
+        if rc_rem == 0:
+            return (True, "")
+        # If remote-add failed (e.g. offline), check if flathub is already configured
+        if self._is_flathub_configured is not None:
+            try:
+                if await self._is_flathub_configured():
+                    return (True, "")
+            except Exception:
+                pass
+        return (False, out_rem)
+
+    async def _run_resilient_install(self, was_interrupted: bool = False) -> None:
         backoff_steps = (5.0, 10.0, 15.0, 25.0, 40.0, 60.0)
         try:
+            # If recovering from a power cut / reboot, proactively repair partial OSTree objects
+            if was_interrupted:
+                self._state = "repairing"
+                self._message = "Verificando descarga previa interrumpida..."
+                await self._notify()
+                await self._run_simple("flatpak", "repair", "--user", timeout=120.0)
+
             for attempt in range(1, self._max_attempts + 1):
                 self._attempt = attempt
                 self._state = "checking_remote"
                 self._message = f"Verificando Flathub (intento {attempt}/{self._max_attempts})..."
                 await self._notify()
 
-                # Ensure Flathub user remote is configured
-                rc_rem, out_rem = await self._run_simple(
-                    "flatpak",
-                    "remote-add",
-                    "--user",
-                    "--if-not-exists",
-                    "flathub",
-                    FLATHUB_REPO_URL,
-                    timeout=45.0,
-                )
-                if rc_rem != 0:
-                    self.logger.warning("Flathub remote-add attempt %d failed: %s", attempt, out_rem[:160])
+                flathub_ok, out_rem = await self._ensure_flathub_remote()
+                if not flathub_ok and attempt == 1:
+                    self.logger.warning("Flathub remote setup failed: %s", out_rem[:160])
 
                 self._state = "downloading"
+                self._write_marker(f"downloading:{attempt}")
                 self._message = (
                     f"Descargando Discord (Flatpak)... {self._progress}%"
                     if self._progress > 0
@@ -287,10 +401,15 @@ class FlatpakDiscordInstaller:
 
                 rc, output = await self._run_install_once()
                 if rc == 0 and await self._is_installed():
+                    self._clear_marker()
                     self._state = "installed"
                     self._progress = 100
                     self._last_error = None
-                    self._message = "Discord (Flatpak) instalado correctamente."
+                    self._needs_first_login = True
+                    self._message = (
+                        "Discord (Flatpak) instalado. Cambia al Modo Escritorio "
+                        "para iniciar sesión por primera vez."
+                    )
                     self.logger.info("Flatpak Discord installed successfully on attempt %d", attempt)
                     await self._notify()
                     if self._on_installed is not None:
@@ -298,6 +417,20 @@ class FlatpakDiscordInstaller:
                             await self._on_installed()
                         except Exception as exc:
                             self.logger.warning("Post-install hook error: %s", exc)
+                    return
+
+                # If Flathub remote itself is missing and unreachable, report clearly
+                if "no remote refs found" in output.lower() or (
+                    not flathub_ok and "flathub" in output.lower() and attempt >= 2
+                ):
+                    self._clear_marker()
+                    self._state = "flathub_missing"
+                    self._last_error = (
+                        "No se encontró Flathub configurado. "
+                        "Instala Discord desde Flathub en Modo Escritorio."
+                    )
+                    self._message = self._last_error
+                    await self._notify()
                     return
 
                 # Detect corruption and run flatpak repair --user before retrying
@@ -313,7 +446,7 @@ class FlatpakDiscordInstaller:
                     self._state = "error"
                     self._last_error = (
                         "No se pudo completar la descarga de Discord tras varios intentos. "
-                        "Revisa tu conexión y pulsa Reintentar."
+                        "Revisa tu conexión o instala Discord desde Flathub en Modo Escritorio."
                     )
                     self._message = self._last_error
                     await self._notify()

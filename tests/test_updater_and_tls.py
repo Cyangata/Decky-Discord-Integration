@@ -371,6 +371,33 @@ class TestFlatpakInstaller(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["attempts"], 2)
         self.assertEqual(installer.get_status()["state"], "installed")
         self.assertEqual(installer.get_status()["progress"], 100)
+        self.assertTrue(installer.get_status()["needs_first_login"])
+
+    async def test_installer_detects_low_disk_space_and_missing_flatpak(self) -> None:
+        from ddi.flatpak_installer import FlatpakDiscordInstaller
+
+        async def _not_installed() -> bool:
+            return False
+
+        # Missing flatpak -> flathub_missing state with clear Desktop Mode guidance
+        inst_no_fp = FlatpakDiscordInstaller(
+            is_installed_fn=_not_installed,
+            which_fn=lambda _name: None,
+        )
+        res_no_fp = await inst_no_fp.start()
+        self.assertFalse(res_no_fp["ok"])
+        self.assertEqual(inst_no_fp.get_status()["state"], "flathub_missing")
+
+        # Insufficient disk space -> clear error before downloading
+        inst_low_disk = FlatpakDiscordInstaller(
+            is_installed_fn=_not_installed,
+            which_fn=lambda name: f"/usr/bin/{name}",
+            disk_space_fn=lambda: (False, 120 * 1024 * 1024),
+        )
+        res_low = await inst_low_disk.start()
+        self.assertFalse(res_low["ok"])
+        self.assertEqual(inst_low_disk.get_status()["state"], "error")
+        self.assertIn("600 MB", res_low["error"])
 
 
 if __name__ == "__main__":
