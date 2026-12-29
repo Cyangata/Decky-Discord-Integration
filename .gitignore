@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 *.pyo
 *.zip
+releases/
 .pytest_cache/
 .venv/
 *.log
