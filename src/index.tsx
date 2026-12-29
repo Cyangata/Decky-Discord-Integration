@@ -26,8 +26,28 @@ export default definePlugin(() => {
     }
   );
 
+  // Large bold SteamOS-style heading for the dedicated QAM sidebar tab
+  const qamTitleNode = (
+    <div
+      className={staticClasses.Title}
+      style={{
+        fontSize: "22px",
+        fontWeight: 700,
+        lineHeight: 1.2,
+        color: "var(--gpSystemLightestGrey, #FFFFFF)",
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        padding: 0,
+        margin: 0,
+      }}
+    >
+      Discord Integration
+    </div>
+  );
+
   const qamTab = createDedicatedQamTabController({
-    title: "Discord Integration",
+    title: qamTitleNode,
     icon: <FaDiscord size={20} />,
     content: <PluginPanel />,
   });
@@ -68,8 +88,10 @@ export default definePlugin(() => {
           whiteSpace: "nowrap",
           overflow: "hidden",
           textOverflow: "ellipsis",
-          fontSize: "17px",
+          fontSize: "20px",
+          fontWeight: 700,
           lineHeight: 1.2,
+          color: "var(--gpSystemLightestGrey, #FFFFFF)",
           padding: 0,
           margin: 0,
         }}

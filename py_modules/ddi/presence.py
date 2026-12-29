@@ -736,7 +736,19 @@ class PresenceManager:
             )
             self._last_payload = payload
             try:
-                await self._send_with_schema_fallback(payload)
+                resp = await self._send_with_schema_fallback(payload)
+                resp_assets = (
+                    resp.get("data", {}).get("assets")
+                    if isinstance(resp, dict) and isinstance(resp.get("data"), dict)
+                    else None
+                )
+                self.logger.info(
+                    "SET_ACTIVITY ok (cid=%s, src=%s, sent_small=%s, discord_assets=%s)",
+                    self._active_client_id,
+                    self._client_id_source,
+                    payload.get("assets", {}).get("small_image"),
+                    resp_assets,
+                )
                 self._last_sync_ok = True
                 self._last_error = fallback_warning
                 return True
@@ -746,7 +758,18 @@ class PresenceManager:
                 # One immediate retry in case Discord restarted its IPC pipe
                 if await self.ipc.connect():
                     try:
-                        await self._send_with_schema_fallback(payload)
+                        resp = await self._send_with_schema_fallback(payload)
+                        resp_assets = (
+                            resp.get("data", {}).get("assets")
+                            if isinstance(resp, dict) and isinstance(resp.get("data"), dict)
+                            else None
+                        )
+                        self.logger.info(
+                            "SET_ACTIVITY retry ok (cid=%s, sent_small=%s, discord_assets=%s)",
+                            self._active_client_id,
+                            payload.get("assets", {}).get("small_image"),
+                            resp_assets,
+                        )
                         self._last_sync_ok = True
                         self._last_error = fallback_warning
                         return True

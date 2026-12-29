@@ -13,13 +13,7 @@ import {
   showModal,
 } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
-import {
-  FaChevronDown,
-  FaChevronUp,
-  FaExclamationCircle,
-  FaExclamationTriangle,
-  FaGamepad,
-} from "react-icons/fa";
+import { FaExclamationCircle, FaGamepad } from "react-icons/fa";
 import { t } from "../i18n";
 import type {
   PluginSettings,
@@ -53,8 +47,9 @@ import { ColorPlatformBadge } from "./PlatformLogos";
 
 type LocalQuickMode = "hide_app" | "dnd" | "active";
 
-// Strictly left-to-right per 1.3.0-rc.1 spec: Hide App | Do Not Disturb | Active (default = right)
+// Left-to-right order: Hide App | Do Not Disturb | Active (default = right, full blue bar)
 const MODE_ORDER: LocalQuickMode[] = ["hide_app", "dnd", "active"];
+const MODE_DEBOUNCE_WINDOW_MS = 5500;
 
 function formatElapsedDuration(startedAtSec: number, nowSec: number): string {
   const diff = Math.max(0, Math.floor(nowSec - startedAtSec));
@@ -81,6 +76,13 @@ export const PluginPanel: FC = () => {
   const [gameArtErrorUrl, setGameArtErrorUrl] = useState<string>("");
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
 
+  // Fixed 5.5s non-resetting mode-change window state
+  const [pendingMode, setPendingMode] = useState<LocalQuickMode | null>(null);
+  const [isModeChanging, setIsModeChanging] = useState<boolean>(false);
+  const modeWindowTimerRef = useRef<number | null>(null);
+  const latestTargetModeRef = useRef<LocalQuickMode | null>(null);
+  const originModeRef = useRef<LocalQuickMode | null>(null);
+
   const [pronounsDraft, setPronounsDraft] = useState<string>("");
   const [tagDraft, setTagDraft] = useState<string>("");
   const [updateChecking, setUpdateChecking] = useState<boolean>(false);
@@ -89,6 +91,7 @@ export const PluginPanel: FC = () => {
   const [updateInstallState, setUpdateInstallState] = useState<UpdateInstallResult | null>(null);
 
   const draftsInitializedRef = useRef<boolean>(false);
+  const noUpdatePressCountRef = useRef<number>(0);
 
   const syncDraftsFromSettings = (s: PluginSettings) => {
     setPronounsDraft(s.user_pronouns || "");
@@ -124,6 +127,10 @@ export const PluginPanel: FC = () => {
     return () => {
       window.clearInterval(pollTimer);
       removeEventListener("ddi_status", listener);
+      if (modeWindowTimerRef.current !== null) {
+        window.clearTimeout(modeWindowTimerRef.current);
+        modeWindowTimerRef.current = null;
+      }
     };
   }, [refreshStatus]);
 
@@ -157,41 +164,88 @@ export const PluginPanel: FC = () => {
     }
   };
 
-  const getCurrentLocalMode = (): LocalQuickMode => {
+  const getCommittedLocalMode = (): LocalQuickMode => {
     if (!status) return "active";
     if (!status.settings.presence_enabled) return "hide_app";
     if (!status.settings.notifications_enabled) return "dnd";
     return "active";
   };
 
-  const applyLocalQuickMode = async (mode: LocalQuickMode) => {
-    if (!status || busy || !status.settings.integration_enabled || status.session.is_desktop) {
+  const commitLocalMode = useCallback(
+    async (mode: LocalQuickMode) => {
+      setBusy(true);
+      setFeedback("");
+      try {
+        if (mode === "active") {
+          await apiUpdateSettings({
+            presence_enabled: true,
+            notifications_enabled: true,
+          });
+        } else if (mode === "dnd") {
+          await apiUpdateSettings({
+            presence_enabled: true,
+            notifications_enabled: false,
+          });
+        } else if (mode === "hide_app") {
+          await apiUpdateSettings({
+            presence_enabled: false,
+            notifications_enabled: true,
+          });
+        }
+        await refreshStatus();
+      } catch (err) {
+        setFeedback(String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refreshStatus]
+  );
+
+  /**
+   * Fixed 5.5s non-resetting debounce window:
+   *  - First move opens a fixed 5500ms timer and shows "Cambiando...".
+   *  - Subsequent moves update only the target position WITHOUT resetting the timer.
+   *  - When the window expires, sends only the final position (or nothing if it
+   *    matches the active mode at window start) and clears "Cambiando...".
+   */
+  const handleSliderModeChange = (nextMode: LocalQuickMode) => {
+    if (!status || !status.settings.integration_enabled || status.session.is_desktop) {
       return;
     }
-    setBusy(true);
-    setFeedback("");
-    try {
-      if (mode === "active") {
-        await apiUpdateSettings({
-          presence_enabled: true,
-          notifications_enabled: true,
-        });
-      } else if (mode === "dnd") {
-        await apiUpdateSettings({
-          presence_enabled: true,
-          notifications_enabled: false,
-        });
-      } else if (mode === "hide_app") {
-        await apiUpdateSettings({
-          presence_enabled: false,
-          notifications_enabled: true,
-        });
+
+    const activeMode = getCommittedLocalMode();
+    if (modeWindowTimerRef.current === null) {
+      if (nextMode === activeMode) {
+        return;
       }
-      await refreshStatus();
-    } catch (err) {
-      setFeedback(String(err));
-    } finally {
-      setBusy(false);
+      originModeRef.current = activeMode;
+      latestTargetModeRef.current = nextMode;
+      setPendingMode(nextMode);
+      setIsModeChanging(true);
+
+      modeWindowTimerRef.current = window.setTimeout(() => {
+        modeWindowTimerRef.current = null;
+        const finalTarget = latestTargetModeRef.current;
+        const origin = originModeRef.current;
+        latestTargetModeRef.current = null;
+        originModeRef.current = null;
+
+        void (async () => {
+          try {
+            if (finalTarget && finalTarget !== origin) {
+              await commitLocalMode(finalTarget);
+            }
+          } finally {
+            setPendingMode(null);
+            setIsModeChanging(false);
+          }
+        })();
+      }, MODE_DEBOUNCE_WINDOW_MS);
+    } else {
+      // Window already open: update final target ONLY, do NOT restart the 5.5s timer
+      latestTargetModeRef.current = nextMode;
+      setPendingMode(nextMode);
     }
   };
 
@@ -238,32 +292,6 @@ export const PluginPanel: FC = () => {
     }
   };
 
-  const handleCheckForUpdates = async () => {
-    if (!status) return;
-    setUpdateChecking(true);
-    setUpdateInstallState(null);
-    try {
-      const res = await apiCheckForUpdates(status.settings.include_prereleases);
-      setUpdateInfo(res);
-    } catch (err) {
-      setUpdateInfo({
-        ok: false,
-        current_version: status.version,
-        latest_version: null,
-        tag_name: null,
-        release_name: null,
-        release_url: "https://github.com/Cyangata/Decky-Discord-Integration/releases",
-        download_url: null,
-        asset_name: null,
-        asset_size: 0,
-        update_available: false,
-        error: String(err),
-      });
-    } finally {
-      setUpdateChecking(false);
-    }
-  };
-
   const handleInstallUpdate = async (force = false) => {
     if (!status) return;
     setUpdateInstalling(true);
@@ -280,6 +308,53 @@ export const PluginPanel: FC = () => {
       });
     } finally {
       setUpdateInstalling(false);
+    }
+  };
+
+  /**
+   * "Actualizar" button behavior:
+   *  - Checks GitHub Releases; if an update is available, installs it directly.
+   *  - If already up-to-date, 3 consecutive presses silently reveal Advanced Options.
+   */
+  const handleUpdateButtonClick = async () => {
+    if (!status) return;
+    setUpdateChecking(true);
+    setUpdateInstallState(null);
+    try {
+      const res = await apiCheckForUpdates(status.settings.include_prereleases);
+      setUpdateInfo(res);
+      if (res.ok && res.update_available) {
+        noUpdatePressCountRef.current = 0;
+        setUpdateChecking(false);
+        await handleInstallUpdate(false);
+        return;
+      }
+      if (res.ok && !res.update_available) {
+        noUpdatePressCountRef.current += 1;
+        if (noUpdatePressCountRef.current >= 3) {
+          noUpdatePressCountRef.current = 0;
+          setShowAdvanced(true);
+        }
+      } else {
+        noUpdatePressCountRef.current = 0;
+      }
+    } catch (err) {
+      noUpdatePressCountRef.current = 0;
+      setUpdateInfo({
+        ok: false,
+        current_version: status.version,
+        latest_version: null,
+        tag_name: null,
+        release_name: null,
+        release_url: "https://github.com/Cyangata/Decky-Discord-Integration/releases",
+        download_url: null,
+        asset_name: null,
+        asset_size: 0,
+        update_available: false,
+        error: String(err),
+      });
+    } finally {
+      setUpdateChecking(false);
     }
   };
 
@@ -316,22 +391,23 @@ export const PluginPanel: FC = () => {
   const { settings, discord, presence, system, session } = status;
   const isDesktopMode = Boolean(session?.is_desktop);
   const integrationEnabled = Boolean(settings.integration_enabled);
-  const currentMode = getCurrentLocalMode();
-  const currentModeIdx = MODE_ORDER.indexOf(currentMode);
+  const committedMode = getCommittedLocalMode();
+  const displayedMode = pendingMode ?? committedMode;
+  const displayedModeIdx = MODE_ORDER.indexOf(displayedMode);
   const sliderDisabled = busy || !integrationEnabled || isDesktopMode;
 
   const modeDotColor = !integrationEnabled || !discord.running
     ? "var(--gpSystemLightGrey, #80848E)"
-    : currentMode === "active"
+    : displayedMode === "active"
       ? "var(--gpColor-Green, #23A55A)"
-      : currentMode === "dnd"
+      : displayedMode === "dnd"
         ? "var(--gpColor-Red, #F23F43)"
         : "var(--gpSystemLightGrey, #80848E)";
 
   const modeDescription =
-    currentMode === "active"
+    displayedMode === "active"
       ? t("modeActiveDesc")
-      : currentMode === "dnd"
+      : displayedMode === "dnd"
         ? t("modeDndDesc")
         : t("modeHideAppDesc");
 
@@ -370,26 +446,24 @@ export const PluginPanel: FC = () => {
 
   const badgePillStyle = {
     fontSize: "10.5px",
-    fontWeight: 500,
-    lineHeight: 1.25,
-    padding: "2px 6px",
-    borderRadius: "4px",
-    background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.1))",
+    fontWeight: 600,
+    lineHeight: 1.3,
+    padding: "2px 8px",
+    borderRadius: "999px",
+    background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.12))",
     color: "var(--gpSystemLightestGrey, #DCDEDF)",
     flexShrink: 0,
-    maxWidth: "36%",
-    overflow: "hidden" as const,
-    textOverflow: "ellipsis" as const,
     whiteSpace: "nowrap" as const,
+    boxSizing: "border-box" as const,
   };
 
   return (
-    <div style={{ paddingBottom: "16px" }}>
-      {/* 1. Master Switch: "Discord Integration" */}
+    <div style={{ paddingBottom: "16px", boxSizing: "border-box", width: "100%" }}>
+      {/* 2. Master Switch: "Apagar" when ON, "Encender" when OFF */}
       <PanelSection>
         <PanelSectionRow>
           <ToggleField
-            label={t("masterSwitchLabel")}
+            label={integrationEnabled ? t("masterSwitchTurnOff") : t("masterSwitchTurnOn")}
             checked={integrationEnabled}
             disabled={busy}
             onChange={(val) => void patchSettings({ integration_enabled: val })}
@@ -397,15 +471,19 @@ export const PluginPanel: FC = () => {
         </PanelSectionRow>
       </PanelSection>
 
-      {/* 2. ESTADO: dot + user + optional local pronouns + optional local tag (max 4 letters) */}
+      {/* ESTADO */}
       <PanelSection title={t("statusSectionTitle")}>
+        {/* Status row: dot -> username (ellipsis) -> optional pronouns pill -> optional tag pill */}
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
               display: "flex",
               alignItems: "center",
-              gap: "8px",
+              gap: "6px",
+              padding: "2px 0",
               minWidth: 0,
             }}
           >
@@ -435,51 +513,76 @@ export const PluginPanel: FC = () => {
             >
               {displayUsername}
             </span>
-            {cleanPronouns && <span style={badgePillStyle}>{cleanPronouns}</span>}
+            {cleanPronouns && (
+              <span
+                style={{
+                  ...badgePillStyle,
+                  maxWidth: "34%",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {cleanPronouns}
+              </span>
+            )}
             {cleanTag && <span style={badgePillStyle}>{cleanTag}</span>}
           </div>
         </PanelSectionRow>
 
-        {/* 3. Application card */}
+        {/* 3 & 4. Full Steam capsule (72x108, 2:3, +55% larger, uncropped) + bottom-right platform logo */}
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
               display: "flex",
               alignItems: "center",
-              gap: "12px",
-              padding: "4px 0",
+              gap: "14px",
+              padding: "6px 0 10px 0",
               opacity: integrationEnabled ? 1 : 0.55,
             }}
           >
-            {/* App icon: very slightly rounded corners (6px) + bottom-right color distro badge */}
             <div
               style={{
                 position: "relative",
-                width: "64px",
-                height: "64px",
+                width: "72px",
+                height: "108px",
                 flexShrink: 0,
+                marginRight: "4px",
+                marginBottom: "4px",
               }}
             >
               {canShowGameArt ? (
-                <img
-                  src={gameIconUrl}
-                  alt={currentApp?.title || t("homeMenuTitle")}
-                  onError={() => setGameArtErrorUrl(gameIconUrl)}
+                <div
                   style={{
-                    width: "64px",
-                    height: "64px",
+                    width: "72px",
+                    height: "108px",
                     borderRadius: "6px",
-                    objectFit: "cover",
-                    display: "block",
+                    overflow: "hidden",
                     background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
                   }}
-                />
+                >
+                  <img
+                    src={gameIconUrl}
+                    alt={currentApp?.title || t("homeMenuTitle")}
+                    onError={() => setGameArtErrorUrl(gameIconUrl)}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "contain",
+                      display: "block",
+                    }}
+                  />
+                </div>
               ) : (
                 <div
                   style={{
-                    width: "64px",
-                    height: "64px",
+                    width: "72px",
+                    height: "108px",
                     borderRadius: "6px",
                     background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
                     color: "var(--gpSystemLightGrey, #B5BAC1)",
@@ -488,35 +591,37 @@ export const PluginPanel: FC = () => {
                     justifyContent: "center",
                   }}
                 >
-                  <ProjectGamepadIcon size={36} />
+                  <ProjectGamepadIcon size={44} />
                 </div>
               )}
 
-              {showPlatformDecor && settings.show_platform_icon && (
+              {/* Platform logo in bottom-right corner of the capsule */}
+              {showPlatformDecor && (
                 <div
                   style={{
                     position: "absolute",
-                    right: "-5px",
-                    bottom: "-5px",
-                    width: "26px",
-                    height: "26px",
+                    right: "-6px",
+                    bottom: "-6px",
+                    width: "30px",
+                    height: "30px",
                     borderRadius: "50%",
+                    zIndex: 2,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    filter: "drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55))",
+                    filter: "drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6))",
                   }}
                 >
-                  <ColorPlatformBadge slug={platformSlug} size={26} />
+                  <ColorPlatformBadge slug={platformSlug} size={30} />
                 </div>
               )}
             </div>
 
-            {/* App title, platform label, and live elapsed duration */}
+            {/* Harmoniously scaled app title, platform label, and elapsed timer */}
             <div style={{ minWidth: 0, flex: 1 }}>
               <div
                 style={{
-                  fontSize: "14px",
+                  fontSize: "16px",
                   fontWeight: 700,
                   color: "var(--gpSystemLightestGrey, #F2F3F5)",
                   lineHeight: 1.25,
@@ -531,9 +636,9 @@ export const PluginPanel: FC = () => {
               {showPlatformDecor && (
                 <div
                   style={{
-                    fontSize: "12px",
+                    fontSize: "13px",
                     color: "var(--gpSystemLightGrey, #949BA4)",
-                    marginTop: "2px",
+                    marginTop: "4px",
                     lineHeight: 1.3,
                   }}
                 >
@@ -544,17 +649,17 @@ export const PluginPanel: FC = () => {
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "6px",
-                  marginTop: "4px",
-                  fontSize: "11.5px",
+                  gap: "7px",
+                  marginTop: "6px",
+                  fontSize: "13px",
                   color: currentApp
                     ? "var(--gpColor-Green, #23A55A)"
                     : "var(--gpSystemLightGrey, #8E9297)",
                   fontVariantNumeric: "tabular-nums",
-                  lineHeight: 1.25,
+                  lineHeight: 1.3,
                 }}
               >
-                <FaGamepad size={13} style={{ flexShrink: 0 }} />
+                <FaGamepad size={16} style={{ flexShrink: 0 }} />
                 <span>
                   {currentApp && currentApp.started_at > 0
                     ? formatElapsedDuration(currentApp.started_at, nowSec)
@@ -565,13 +670,16 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
-        {/* 4. Activities (shown ONLY when the running app publishes its own Rich Presence) */}
+        {/* Activities (rendered ONLY when the running app publishes its own Rich Presence) */}
         {currentActivity && (
           <PanelSectionRow>
             <div
               style={{
                 width: "100%",
+                maxWidth: "100%",
+                boxSizing: "border-box",
                 padding: "8px 10px",
+                marginBottom: "8px",
                 borderRadius: "6px",
                 background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.06))",
                 display: "flex",
@@ -591,9 +699,9 @@ export const PluginPanel: FC = () => {
               </div>
               <div
                 style={{
-                  fontSize: "12px",
+                  fontSize: "12.5px",
                   color: "var(--gpSystemLightestGrey, #F2F3F5)",
-                  lineHeight: 1.3,
+                  lineHeight: 1.35,
                 }}
               >
                 {currentActivity}
@@ -602,27 +710,15 @@ export const PluginPanel: FC = () => {
           </PanelSectionRow>
         )}
 
-        {/* Tiny yellow theme-compatible disclaimer directly below app/activities cards */}
-        <PanelSectionRow>
-          <div
-            style={{
-              width: "100%",
-              fontSize: "10.5px",
-              color: "var(--gpColor-Yellow, #F0B232)",
-              lineHeight: 1.3,
-              opacity: 0.92,
-            }}
-          >
-            {t("localStatusDisclaimer")}
-          </div>
-        </PanelSectionRow>
-
-        {/* 6. Desktop Mode contextual notice (truthful about Discord running vs closed) */}
+        {/* 6. Desktop Mode notice: strictly within margins + clear breathing room below */}
         {isDesktopMode && (
           <PanelSectionRow>
             <div
               style={{
                 width: "100%",
+                maxWidth: "100%",
+                boxSizing: "border-box",
+                margin: "4px 0 12px 0",
                 padding: "10px 12px",
                 borderRadius: "6px",
                 borderLeft: "4px solid var(--gpColor-Yellow, #F0B232)",
@@ -664,14 +760,17 @@ export const PluginPanel: FC = () => {
           </PanelSectionRow>
         )}
 
-        {/* 5. Mode description + 3-position slider (Hide App | Do Not Disturb | Active) */}
+        {/* Mode description above slider */}
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              paddingTop: "4px",
               fontSize: "11.5px",
               color: "var(--gpSystemLightGrey, #B5BAC1)",
-              lineHeight: 1.38,
+              lineHeight: 1.4,
               opacity: sliderDisabled ? 0.5 : 1,
             }}
           >
@@ -679,17 +778,19 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
+        {/* 8. 3-position slider (Hide App | Do Not Disturb | Active) with clean non-overlapping labels */}
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
+              maxWidth: "100%",
               boxSizing: "border-box",
-              padding: "0 6px",
+              padding: "0 4px",
               opacity: sliderDisabled ? 0.45 : 1,
             }}
           >
             <SliderField
-              value={currentModeIdx >= 0 ? currentModeIdx : 2}
+              value={displayedModeIdx >= 0 ? displayedModeIdx : 2}
               min={0}
               max={2}
               step={1}
@@ -699,18 +800,19 @@ export const PluginPanel: FC = () => {
               onChange={(val) => {
                 const idx = Math.max(0, Math.min(2, Math.round(val)));
                 const nextMode = MODE_ORDER[idx];
-                if (nextMode && nextMode !== currentMode) {
-                  void applyLocalQuickMode(nextMode);
+                if (nextMode && nextMode !== displayedMode) {
+                  handleSliderModeChange(nextMode);
                 }
               }}
             />
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                gap: "4px",
-                marginTop: "-4px",
+                gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.85fr)",
+                columnGap: "8px",
+                marginTop: "-2px",
                 width: "100%",
+                boxSizing: "border-box",
               }}
             >
               {(
@@ -720,20 +822,21 @@ export const PluginPanel: FC = () => {
                   { key: "active", label: t("modeActiveLabel"), align: "right" as const },
                 ] as const
               ).map((item) => {
-                const isSelected = currentMode === item.key;
+                const isSelected = displayedMode === item.key;
                 return (
                   <div
                     key={item.key}
                     style={{
                       textAlign: item.align,
-                      fontSize: "10px",
+                      fontSize: "9.5px",
                       fontWeight: isSelected ? 700 : 500,
                       color: isSelected
                         ? "var(--gpSystemLightestGrey, #FFFFFF)"
                         : "var(--gpSystemLightGrey, #8E9297)",
-                      lineHeight: 1.2,
+                      lineHeight: 1.25,
                       letterSpacing: "0.02em",
                       overflowWrap: "break-word",
+                      wordBreak: "keep-all",
                     }}
                   >
                     {item.label}
@@ -741,28 +844,40 @@ export const PluginPanel: FC = () => {
                 );
               })}
             </div>
+
+            {isModeChanging && (
+              <div
+                style={{
+                  marginTop: "6px",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  color: "var(--gpStoreBlue, #1A9FFF)",
+                  textAlign: "center",
+                }}
+              >
+                {t("modeChanging")}
+              </div>
+            )}
           </div>
         </PanelSectionRow>
 
-        {/* Compact warning when Discord is closed while integration is ON */}
-        {integrationEnabled && !discord.running && !installer?.active && (
-          <PanelSectionRow>
-            <div
-              style={{
-                width: "100%",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                fontSize: "11px",
-                color: "var(--gpColor-Yellow, #F0B232)",
-                lineHeight: 1.35,
-              }}
-            >
-              <FaExclamationTriangle size={13} style={{ flexShrink: 0 }} />
-              <span>{t("discordClosedWarning")}</span>
-            </div>
-          </PanelSectionRow>
-        )}
+        {/* 5 & 7. Yellow disclaimer below slider (replaces the removed "Discord está cerrado..." warning) */}
+        <PanelSectionRow>
+          <div
+            style={{
+              width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              paddingTop: "6px",
+              fontSize: "10.5px",
+              color: "var(--gpColor-Yellow, #F0B232)",
+              lineHeight: 1.35,
+              opacity: 0.92,
+            }}
+          >
+            {t("localStatusDisclaimer")}
+          </div>
+        </PanelSectionRow>
 
         {/* Active Flatpak download progress bar right on main panel if installing */}
         {installer?.active && (
@@ -780,6 +895,8 @@ export const PluginPanel: FC = () => {
             <div
               style={{
                 width: "100%",
+                maxWidth: "100%",
+                boxSizing: "border-box",
                 fontSize: "11px",
                 color: "var(--gpColor-Yellow, #F0B232)",
                 lineHeight: 1.35,
@@ -791,37 +908,29 @@ export const PluginPanel: FC = () => {
         )}
       </PanelSection>
 
-      {/* 7. ACTUALIZACIONES */}
+      {/* 9. ACTUALIZACIONES — Installs if update available; 3 up-to-date presses reveal Advanced Options */}
       <PanelSection title={t("updatesSectionTitle")}>
         <PanelSectionRow>
           <ButtonItem
             layout="below"
             disabled={busy || updateChecking || updateInstalling}
-            onClick={() => void handleCheckForUpdates()}
+            onClick={() => void handleUpdateButtonClick()}
           >
-            {updateChecking ? t("checkingUpdates") : t("updateButton")}
+            {updateInstalling
+              ? t("installingUpdate", { version: updateInfo?.latest_version || "" })
+              : updateChecking
+                ? t("checkingUpdates")
+                : t("updateButton")}
           </ButtonItem>
         </PanelSectionRow>
-
-        {updateInfo?.ok && updateInfo.update_available && !updateInstallState?.reload_required && (
-          <PanelSectionRow>
-            <ButtonItem
-              layout="below"
-              disabled={busy || updateChecking || updateInstalling}
-              onClick={() => void handleInstallUpdate(false)}
-            >
-              {updateInstalling
-                ? t("installingUpdate", { version: updateInfo.latest_version || "" })
-                : t("installUpdateButton", { version: updateInfo.latest_version || "" })}
-            </ButtonItem>
-          </PanelSectionRow>
-        )}
 
         {(updateInstallState || updateInfo) && (
           <PanelSectionRow>
             <div
               style={{
                 width: "100%",
+                maxWidth: "100%",
+                boxSizing: "border-box",
                 fontSize: "11px",
                 color: "var(--gpSystemLightGrey, #B5BAC1)",
                 lineHeight: 1.35,
@@ -846,25 +955,7 @@ export const PluginPanel: FC = () => {
         )}
       </PanelSection>
 
-      {/* 8. FUNCIONES AVANZADAS (closed by default) */}
-      <PanelSection>
-        <PanelSectionRow>
-          <ButtonItem layout="below" onClick={() => setShowAdvanced((v) => !v)}>
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "8px",
-              }}
-            >
-              {showAdvanced ? <FaChevronUp size={11} /> : <FaChevronDown size={11} />}
-              <span>{showAdvanced ? t("hideAdvanced") : t("showAdvanced")}</span>
-            </span>
-          </ButtonItem>
-        </PanelSectionRow>
-      </PanelSection>
-
+      {/* Hidden Advanced Options (revealed only after 3 presses of "Actualizar" when up-to-date) */}
       {showAdvanced && (
         <>
           {/* A. Discord */}
@@ -1088,20 +1179,28 @@ export const PluginPanel: FC = () => {
                 {t("resetSettingsBtn")}
               </ButtonItem>
             </PanelSectionRow>
+
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => setShowAdvanced(false)}>
+                {t("hideAdvanced")}
+              </ButtonItem>
+            </PanelSectionRow>
           </PanelSection>
         </>
       )}
 
-      {/* 9. Legal notice & non-focusable touch/mouse-only version footer (new Easter Egg) */}
+      {/* 10. Exact legal notice + non-focusable touch/mouse-only version footer (Easter Egg) */}
       <PanelSection>
         <PanelSectionRow>
           <div
             style={{
               width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
               textAlign: "center",
               fontSize: "10px",
               color: "var(--gpSystemLightGrey, #7E848E)",
-              lineHeight: 1.4,
+              lineHeight: 1.45,
               paddingTop: "8px",
               borderTop: "1px solid rgba(255, 255, 255, 0.08)",
             }}

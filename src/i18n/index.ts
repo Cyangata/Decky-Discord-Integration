@@ -9,6 +9,8 @@ export type SupportedLocale = "es" | "en";
 const ES_STRINGS = {
   // Top switch & status
   masterSwitchLabel: "Discord Integration",
+  masterSwitchTurnOff: "Apagar",
+  masterSwitchTurnOn: "Encender",
   statusSectionTitle: "ESTADO",
   loadingTitle: "Conectando...",
   loadingDesc: "Cargando Decky Discord Integration",
@@ -25,6 +27,7 @@ const ES_STRINGS = {
 
   // Local status disclaimer & modes (left -> right: hide_app | dnd | active)
   localStatusDisclaimer: "Este ajuste no modifica tu estatus real en Discord",
+  modeChanging: "Cambiando...",
   modeHideAppLabel: "OCULTAR APLICACIÓN",
   modeDndLabel: "NO MOLESTAR",
   modeActiveLabel: "ACTIVO",
@@ -116,7 +119,7 @@ const ES_STRINGS = {
 
   // Legal & Footer / Easter Egg
   legalNotice:
-    "Este plugin independiente (MIT) no está afiliado a Discord Inc., Decky Loader ni Valve Corporation. No inyecta código, no lee tokens ni modifica tu cuenta de Discord.",
+    "Este software es de código abierto (MIT) y no tiene ninguna afiliación con Discord Inc., Decky Loader ni Valve Corporation. No inyecta código en el cliente oficial de Discord ni lee tokens de sesión.",
   footerVersion: "Discord Integration v{version}",
   easterEggTitle: "Discord Integration",
   easterEggBody: "Hecho por GalaxiaGata",
@@ -126,6 +129,8 @@ export type TranslationKey = keyof typeof ES_STRINGS;
 
 const EN_STRINGS: Record<TranslationKey, string> = {
   masterSwitchLabel: "Discord Integration",
+  masterSwitchTurnOff: "Turn off",
+  masterSwitchTurnOn: "Turn on",
   statusSectionTitle: "STATUS",
   loadingTitle: "Connecting...",
   loadingDesc: "Loading Decky Discord Integration",
@@ -140,6 +145,7 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   activitiesSectionTitle: "ACTIVITIES",
 
   localStatusDisclaimer: "This setting does not change your actual Discord status",
+  modeChanging: "Changing...",
   modeHideAppLabel: "HIDE APP",
   modeDndLabel: "DO NOT DISTURB",
   modeActiveLabel: "ACTIVE",
@@ -223,7 +229,7 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   resetSettingsBtn: "Reset to defaults",
 
   legalNotice:
-    "This independent plugin (MIT) is not affiliated with Discord Inc., Decky Loader, or Valve Corporation. It does not inject code, read tokens, or modify your Discord account.",
+    "This software is open source (MIT) and has no affiliation with Discord Inc., Decky Loader, or Valve Corporation. It does not inject code into the official Discord client or read session tokens.",
   footerVersion: "Discord Integration v{version}",
   easterEggTitle: "Discord Integration",
   easterEggBody: "Hecho por GalaxiaGata",
