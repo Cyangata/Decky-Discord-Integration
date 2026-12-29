@@ -36,13 +36,13 @@ export const ProjectGamepadIcon: FC<IconProps> = ({ size = 24, ...props }) => (
 
 export const SteamDeckIcon: FC<IconProps> = ({ size = 22, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
-    {/* Minimalist monochrome Steam Deck emblem (optically centered with rounded arc ends) */}
-    <circle cx="210" cy="256" r="82" fill="currentColor" />
+    {/* Official asymmetric Steam Deck geometry: central disc at (256, 256) + right arc */}
+    <circle cx="256" cy="256" r="76" fill="currentColor" />
     <path
-      d="M 210 113 A 143 143 0 0 1 210 399"
+      d="M 256 116 A 140 140 0 0 1 256 396"
       stroke="currentColor"
-      strokeWidth="62"
-      strokeLinecap="round"
+      strokeWidth="52"
+      strokeLinecap="butt"
     />
   </svg>
 );
@@ -66,18 +66,14 @@ export const SteamMachineIcon: FC<IconProps> = ({ size = 22, ...props }) => (
 
 export const HtpcIcon: FC<IconProps> = ({ size = 22, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
-    <rect x="100" y="96" width="312" height="184" rx="22" stroke="currentColor" strokeWidth="24" />
+    {/* Minimalist PC monitor + gamepad beside it */}
+    <rect x="76" y="116" width="260" height="180" rx="24" stroke="currentColor" strokeWidth="26" />
+    <line x1="206" y1="296" x2="206" y2="344" stroke="currentColor" strokeWidth="26" strokeLinecap="round" />
+    <line x1="146" y1="346" x2="266" y2="346" stroke="currentColor" strokeWidth="26" strokeLinecap="round" />
     <path
-      d="M210 190 C210 168 230 158 256 158 C282 158 302 168 302 190 L310 214 C313 224 302 232 293 226 L278 216 H234 L219 226 C210 232 199 224 202 214 Z"
-      stroke="currentColor"
-      strokeWidth="16"
-      strokeLinejoin="round"
+      d="M276 262 H374 C404 262 428 284 434 314 L442 360 C446 382 428 398 408 388 L376 366 H274 L242 388 C222 398 204 382 208 360 L216 314 C222 284 246 262 276 262 Z"
+      fill="currentColor"
     />
-    <line x1="256" y1="280" x2="256" y2="318" stroke="currentColor" strokeWidth="20" strokeLinecap="round" />
-    <rect x="116" y="318" width="280" height="82" rx="18" stroke="currentColor" strokeWidth="24" />
-    <circle cx="162" cy="359" r="13" fill="currentColor" />
-    <line x1="204" y1="359" x2="306" y2="359" stroke="currentColor" strokeWidth="14" strokeLinecap="round" />
-    <circle cx="348" cy="359" r="9" fill="currentColor" />
   </svg>
 );
 

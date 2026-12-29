@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "py_modules"))
@@ -68,6 +69,7 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                 import json, struct
                 from ddi.ipc import OP_CLOSE, OP_FRAME, OP_HANDSHAKE
 
+                server._writers.append(writer)
                 try:
                     while True:
                         hdr = await reader.readexactly(8)
@@ -152,16 +154,25 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                     presence_mode="distro",
                 )
 
-                ok = await pm.set_game("1145360", "Hades", True, settings)
+                with patch(
+                    "ddi.ipc.discover_ipc_sockets",
+                    side_effect=lambda *_a, **_kw: [sock] if os.path.exists(sock) else [],
+                ):
+                    ok = await pm.set_game("1145360", "Hades", True, settings)
                 self.assertTrue(ok)
                 # First tried deleted custom ID, then seamlessly fell back to official Hades ID!
                 self.assertEqual(
                     [h["client_id"] for h in server.handshakes],
                     ["999888777666555", "1402418342127472751"],
                 )
-                self.assertEqual(server.received_activities[-1]["details"], "Hades en SteamOS")
-                await ipc.close()
+                # Matched catalog app: Discord already shows "Hades" as Line 1, so no title repetition!
+                self.assertEqual(server.received_activities[-1]["details"], "en SteamOS")
+                self.assertEqual(server.received_activities[-1]["state"], "Modo Juego")
             finally:
+                try:
+                    await ipc.close()
+                except Exception:
+                    pass
                 await server.stop()
 
 

@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <circle cx="256" cy="256" r="240" fill="#18191C" stroke="#FFFFFF" stroke-width="14"/>
-  <!-- Monochrome stylized controller/chat mark for Discord Integration -->
-  <path d="M174 166 C206 154 234 150 256 150 C278 150 306 154 338 166 C368 206 382 260 384 316 C356 338 326 350 296 358 L280 330 C264 334 248 334 232 330 L216 358 C186 350 156 338 128 316 C130 260 144 206 174 166 Z" stroke="#FFFFFF" stroke-width="18" stroke-linejoin="round" fill="#FFFFFF" fill-opacity="0.1"/>
-  <circle cx="212" cy="258" r="20" fill="#FFFFFF"/>
-  <circle cx="300" cy="258" r="20" fill="#FFFFFF"/>
+  <!-- High-weight solid white stylized controller-mascot emblem (MIT-safe original geometry) -->
+  <path
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    fill="#FFFFFF"
+    d="M168 148 C196 136 226 132 256 132 C286 132 316 136 344 148 C378 190 398 250 402 318 C370 344 334 360 296 368 L280 338 C264 342 248 342 232 338 L216 368 C178 360 142 344 110 318 C114 250 134 190 168 148 Z M208 228 A26 28 0 1 0 208 284 A26 28 0 1 0 208 228 Z M304 228 A26 28 0 1 0 304 284 A26 28 0 1 0 304 228 Z"
+  />
 </svg>

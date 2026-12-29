@@ -7,7 +7,11 @@ import type { DiscordNotificationPayload, PluginStatus } from "./types/plugin";
 import { apiGetSettings } from "./utils/api";
 import { startGameTracker } from "./utils/gameTracker";
 import { showSilentDiscordToast } from "./utils/notifications";
-import { createDedicatedQamTabController } from "./utils/qamTab";
+import {
+  createDedicatedQamTabController,
+  readStoredQamTabPreference,
+  writeStoredQamTabPreference,
+} from "./utils/qamTab";
 
 export default definePlugin(() => {
   let dismounted = false;
@@ -28,22 +32,27 @@ export default definePlugin(() => {
     content: <PluginPanel />,
   });
 
-  // Sync dedicated QAM sidebar icon tab from persisted settings & live updates
+  // Register synchronously before Steam mounts the QAM to avoid Decky TabsHook
+  // race conditions and duplicate icons; live toggles persist and prompt a soft restart.
+  const initialQamEnabled = readStoredQamTabPreference(true);
+  if (initialQamEnabled) {
+    qamTab.registerAtStartup(true);
+  }
+
+  // Keep localStorage mirrored with backend settings for the next Steam startup
   void apiGetSettings()
     .then((settings) => {
       if (!dismounted) {
-        qamTab.setEnabled(Boolean(settings.dedicated_qam_tab));
+        writeStoredQamTabPreference(Boolean(settings.dedicated_qam_tab));
       }
     })
     .catch(() => {
-      if (!dismounted) {
-        qamTab.setEnabled(true);
-      }
+      // Ignore transient startup RPC failure
     });
 
   const statusListener = addEventListener<[PluginStatus]>("ddi_status", (status) => {
     if (!dismounted && status?.settings) {
-      qamTab.setEnabled(Boolean(status.settings.dedicated_qam_tab));
+      writeStoredQamTabPreference(Boolean(status.settings.dedicated_qam_tab));
     }
   });
 

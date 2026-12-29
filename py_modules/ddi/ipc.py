@@ -230,10 +230,12 @@ class DiscordIPCClient:
                         code = response.get("code")
                         msg = response.get("message", "Handshake rejected by Discord")
                         if code == 4000 or "invalid client id" in str(msg).lower():
-                            raise DiscordIPCError(
+                            self._last_error = (
                                 "Client ID inválido (código 4000). Configura un Discord Application ID "
                                 "real en Ajustes avanzados (discord.com/developers/applications)."
                             )
+                            await self._close_unlocked()
+                            return False
                         raise DiscordIPCError(f"Discord cerró IPC ({code}): {msg}")
                     if op != OP_FRAME or response.get("evt") == "ERROR":
                         err_data = response.get("data", {})
@@ -267,7 +269,10 @@ class DiscordIPCClient:
                     self._writer.close()
                 await asyncio.wait_for(self._writer.wait_closed(), timeout=1.0)
             except Exception:
-                pass
+                try:
+                    self._writer.transport.abort()
+                except Exception:
+                    pass
         self._reader = None
         self._writer = None
 

@@ -1,6 +1,7 @@
 import { toaster } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { FaDiscord, FaPhoneAlt } from "react-icons/fa";
+import { t } from "../i18n";
 import { ProjectGamepadIcon } from "../components/MonochromeIcons";
 import type { DiscordNotificationPayload } from "../types/plugin";
 
@@ -249,16 +250,72 @@ export function showSilentDiscordToast(payload: DiscordNotificationPayload): voi
 }
 
 /**
- * Easter egg toast displayed after pressing "Actualizar" 3 consecutive times
- * when already on the latest version. Uses the monochrome project gamepad glyph
- * without a background box so it blends cleanly into stock SteamOS and CSS Loader themes.
+ * Triggers a non-root Steam UI soft restart using SteamClient.User.StartRestart(false),
+ * matching DeckyRGB's safe restart flow (never touches plugin_loader or root).
+ */
+export function triggerSteamSoftRestart(): boolean {
+  try {
+    Navigation.CloseSideMenus?.();
+  } catch {
+    // Ignore if side menus are already closed
+  }
+
+  try {
+    const globalClient = (
+      window as unknown as {
+        SteamClient?: { User?: { StartRestart?: (force?: boolean) => void } };
+      }
+    ).SteamClient;
+    if (typeof globalClient?.User?.StartRestart === "function") {
+      globalClient.User.StartRestart(false);
+      return true;
+    }
+
+    const winStore = (
+      Router as unknown as {
+        WindowStore?: {
+          GamepadUIMainWindowInstance?: {
+            SteamClient?: { User?: { StartRestart?: (force?: boolean) => void } };
+          };
+          SteamUIWindows?: Array<{
+            SteamClient?: { User?: { StartRestart?: (force?: boolean) => void } };
+          }>;
+        };
+      }
+    )?.WindowStore;
+
+    const mainStartRestart =
+      winStore?.GamepadUIMainWindowInstance?.SteamClient?.User?.StartRestart;
+    if (typeof mainStartRestart === "function") {
+      mainStartRestart(false);
+      return true;
+    }
+
+    if (Array.isArray(winStore?.SteamUIWindows)) {
+      for (const w of winStore.SteamUIWindows) {
+        if (typeof w?.SteamClient?.User?.StartRestart === "function") {
+          w.SteamClient.User.StartRestart(false);
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return false;
+}
+
+/**
+ * Easter egg toast triggered only by direct touch/mouse click on the version footer.
+ * Uses the transparent monochrome project gamepad icon for stock and CSS Loader themes.
  */
 export function showEasterEggToast(): void {
   try {
     ensureToastCssInAllSteamWindows();
     toaster.toast({
-      title: "Decky Discord Integration",
-      body: "Hecho por GalaxiaGata ❤︎.",
+      title: t("easterEggTitle"),
+      body: t("easterEggBody"),
       className: "ddi-easter-toast",
       duration: 6000,
       playSound: false,

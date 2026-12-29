@@ -134,6 +134,7 @@ export interface PresenceStatus {
   discord_user: string | null;
   discord_display_name?: string | null;
   current_game: GameSession | null;
+  current_activity?: string | null;
   last_sync_ok: boolean;
   last_error: string | null;
   preview: PresencePreview;

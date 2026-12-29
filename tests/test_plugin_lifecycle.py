@@ -65,7 +65,11 @@ class TestPluginLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(res["ok"])
                 self.assertEqual(
                     server.received_activities[-1]["details"],
-                    "Sample App en Steam Machine",
+                    "Ejecutando Sample App",
+                )
+                self.assertEqual(
+                    server.received_activities[-1]["state"],
+                    "en Steam Machine",
                 )
 
                 # Test silent notification emission

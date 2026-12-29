@@ -91,10 +91,11 @@ class TestHandheldResilience(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(ok_after)
                     act = server.received_activities[-1]
                     assert act is not None
-                    self.assertEqual(act["details"], "Sample App en Bazzite")
+                    self.assertEqual(act["details"], "Ejecutando Sample App")
+                    self.assertEqual(act["state"], "en Bazzite")
                     self.assertEqual(act["timestamps"]["start"], original_start)
-                    await ipc.close()
                 finally:
+                    await ipc.close()
                     await server.stop()
 
     async def test_catalog_cooldown_resets_on_wake(self) -> None:

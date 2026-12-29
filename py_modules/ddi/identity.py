@@ -202,24 +202,42 @@ def format_presence_texts(
     mode: str,
     identity: SystemIdentity,
     preposition: str = "en",
+    *,
+    app_name_matches_title: bool = False,
+    session_mode: str = "gaming",
+    activity_text: Optional[str] = None,
 ) -> Tuple[str, Optional[str]]:
     """
-    Build (details, state) for Discord Rich Presence.
+    Build (details, state) for Discord Rich Presence without duplicating the
+    application title or distro label.
 
-    With Discord type=0 (Playing) and status_display_type=2:
-      - mode="distro" (Bazzite): details="Sample App en Bazzite"
-      - mode="steamos": details="Sample App en SteamOS"
-      - mode="steam_deck": details="Sample App en Steam Deck"
-      - mode="steam_machine": details="Sample App en Steam Machine"
-      - mode="htpc": details="Sample App en HTPC"
-      - mode="linux": details="Sample App en Linux"
-      - mode="app_only": details="Sample App"
+    - When Discord's matched Application ID already displays the app title on
+      Line 1 (`app_name_matches_title=True`):
+        * details = "en Bazzite" (or the app's own activity_text if present)
+        * state   = "Modo Juego" / "Gaming Mode" (or "en Bazzite" if activity_text took details)
+    - When using a generic fallback Client ID (e.g. Steam):
+        * details = "Ejecutando {title}" / "Running {title}"
+        * state   = "en {platform}" / "on {platform}"
     """
     clean_title = sanitize_discord_text(game_title or "Steam App", max_len=96)
     prep = "on" if preposition == "on" else "en"
+    is_desktop = session_mode == "desktop"
+    session_label = (
+        ("Desktop Mode" if prep == "on" else "Modo Escritorio")
+        if is_desktop
+        else ("Gaming Mode" if prep == "on" else "Modo Juego")
+    )
+
+    clean_activity = (
+        sanitize_discord_text(activity_text, max_len=128)
+        if activity_text and activity_text.strip()
+        else None
+    )
 
     if mode in ("app_only", "game_only"):
-        return (clean_title, None)
+        if app_name_matches_title:
+            return (clean_activity or session_label, None)
+        return (clean_title, clean_activity)
 
     if mode == "distro":
         platform_label = identity.distro_name
@@ -228,9 +246,14 @@ def format_presence_texts(
     else:
         platform_label = identity.distro_name
 
-    details = sanitize_discord_text(f"{clean_title} {prep} {platform_label}", max_len=128)
-    state = sanitize_discord_text(
-        f"Modo Juego · {platform_label}" if prep == "en" else f"Gaming Mode · {platform_label}",
-        max_len=128,
-    )
+    platform_phrase = sanitize_discord_text(f"{prep} {platform_label}", max_len=128)
+
+    if app_name_matches_title:
+        if clean_activity:
+            return (clean_activity, platform_phrase)
+        return (platform_phrase, session_label)
+
+    running_prefix = "Running" if prep == "on" else "Ejecutando"
+    details = sanitize_discord_text(f"{running_prefix} {clean_title}", max_len=128)
+    state = clean_activity or platform_phrase
     return (details, state)

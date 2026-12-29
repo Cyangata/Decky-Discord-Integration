@@ -239,6 +239,8 @@ class Plugin:
 
         prev_mode = self._last_session.mode
         self._last_session = session
+        if self._presence is not None:
+            self._presence.set_session_mode(session.mode)
         changed = prev_mode != session.mode
 
         if session.is_desktop:
@@ -453,6 +455,8 @@ class Plugin:
         settings = self._settings_mgr.current
         session = self._detect_session()
         self._last_session = session
+        if self._presence is not None:
+            self._presence.set_session_mode(session.mode)
 
         self._logger.info(
             "Decky Discord Integration v%s loaded (distro=%s, hw=%s, session=%s/%s)",
@@ -536,6 +540,8 @@ class Plugin:
 
         session = self._detect_session()
         self._last_session = session
+        if self._presence is not None:
+            self._presence.set_session_mode(session.mode)
 
         # Master switch off: cleanly pause notifications, Rich Presence, and headless Discord
         if not updated.integration_enabled:
@@ -610,6 +616,8 @@ class Plugin:
         settings = self._settings_mgr.current
         session = self._detect_session()
         self._last_session = session
+        if self._presence is not None:
+            self._presence.set_session_mode(session.mode)
 
         # Redact API keys from periodic status broadcasts (full settings are fetched via get_settings)
         safe_settings = settings.to_dict()
@@ -639,6 +647,8 @@ class Plugin:
 
         session = self._detect_session()
         self._last_session = session
+        if self._presence is not None:
+            self._presence.set_session_mode(session.mode)
         if session.is_desktop:
             return {
                 "ok": False,
@@ -707,6 +717,8 @@ class Plugin:
 
         session = self._detect_session()
         self._last_session = session
+        if self._presence is not None:
+            self._presence.set_session_mode(session.mode)
         if session.is_desktop and not self._launcher.has_headless_instance():
             return {
                 "ok": False,

@@ -39,17 +39,20 @@ STEAM_CDN_TEMPLATES = (
     "https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
 )
 
-# Verified live permanent HIGH-CONTRAST WHITE/BRIGHT PNG fallback URLs so small
-# platform badges remain crisp and legible on Discord's default dark theme
-# (used automatically when no custom Discord Art Assets or hosted URL exist).
+# Project 8-bit PNG assets hosted via jsDelivr CDN (fast, CORS-clean, reliable
+# with Discord's media proxy) so platform badges always render in small_image.
+_REPO_CDN_ICONS_BASE = (
+    "https://cdn.jsdelivr.net/gh/Cyangata/"
+    "Decky-Discord-Integration@main/assets/icons"
+)
 PUBLIC_FALLBACK_ICON_URLS: Dict[str, str] = {
-    "bazzite": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a7/Bazzite_Logo.svg/500px-Bazzite_Logo.svg.png",
-    "steamos": "https://img.icons8.com/ios-filled/256/ffffff/steam.png",
-    "steam-deck": "https://img.icons8.com/ios-filled/256/ffffff/steam-deck.png",
-    "steam-machine": "https://img.icons8.com/ios-filled/256/ffffff/sugar-cube.png",
-    "htpc": "https://img.icons8.com/ios-filled/256/ffffff/tv.png",
-    "linux": "https://img.icons8.com/ios-filled/256/ffffff/linux.png",
-    "discord-mark": "https://img.icons8.com/ios-filled/256/ffffff/controller.png",
+    "bazzite": f"{_REPO_CDN_ICONS_BASE}/bazzite.png",
+    "steamos": f"{_REPO_CDN_ICONS_BASE}/steamos.png",
+    "steam-deck": f"{_REPO_CDN_ICONS_BASE}/steam-deck.png",
+    "steam-machine": f"{_REPO_CDN_ICONS_BASE}/steam-machine.png",
+    "htpc": f"{_REPO_CDN_ICONS_BASE}/htpc.png",
+    "linux": f"{_REPO_CDN_ICONS_BASE}/linux.png",
+    "discord-mark": f"{_REPO_CDN_ICONS_BASE}/discord-mark.png",
 }
 
 
@@ -289,7 +292,9 @@ class PlatformIconResolver:
                 ok = 200 <= resp.status < 400
         except Exception:
             ok = False
-        _bounded_set(self._url_ok_cache, url, ok)
+        # Cache only positive results so transient boot/Wi-Fi timeouts auto-heal
+        if ok:
+            _bounded_set(self._url_ok_cache, url, True)
         return ok
 
     async def resolve_small_image(
@@ -359,7 +364,21 @@ class PresenceManager:
         self._last_error: Optional[str] = None
         self._active_client_id: str = ipc_client.client_id or OFFICIAL_STEAM_APP_ID
         self._client_id_source: str = "catalog_steam_fallback"
+        self._session_mode: str = "gaming"
+        self._current_activity: Optional[str] = None
         self._sync_lock = asyncio.Lock()
+
+    def set_session_mode(self, mode: str) -> None:
+        if mode in ("gaming", "desktop", "unknown"):
+            self._session_mode = mode
+
+    def set_activity_text(self, activity_text: Optional[str]) -> None:
+        cleaned = (activity_text or "").strip()
+        self._current_activity = cleaned[:128] if cleaned else None
+
+    @property
+    def current_activity(self) -> Optional[str]:
+        return self._current_activity
 
     @property
     def current_game(self) -> Optional[GameSession]:
@@ -377,23 +396,33 @@ class PresenceManager:
         resolved_small_image: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Construct the exact Discord SET_ACTIVITY payload.
-
-        Uses `type: 0` (Playing) and `status_display_type: 2` (DETAILS) so Discord
-        displays the formatted application and platform label in member lists.
+        Construct the exact Discord SET_ACTIVITY payload without repeating the
+        application title or distro label.
         """
+        app_name_matches_title = self._client_id_source in (
+            "catalog_steam_sku",
+            "catalog_title",
+            "catalog_steam_sku_fallback",
+            "catalog_title_fallback",
+        )
         details, state = format_presence_texts(
             game_title=game.title,
             mode=settings.presence_mode,
             identity=self.identity,
             preposition=settings.presence_preposition,
+            app_name_matches_title=app_name_matches_title,
+            session_mode=self._session_mode,
+            activity_text=self._current_activity,
         )
 
         activity: Dict[str, Any] = {
             "type": 0,
-            "status_display_type": 2,
             "details": details,
         }
+        # Promote details in member list only when using a generic fallback Client ID
+        # (when matched by official catalog, Discord already displays the app title)
+        if not app_name_matches_title:
+            activity["status_display_type"] = 2
         if state:
             activity["state"] = state
 
@@ -747,6 +776,7 @@ class PresenceManager:
                 else None
             ),
             "current_game": self._current_game.to_dict() if self._current_game else None,
+            "current_activity": self._current_activity,
             "last_sync_ok": self._last_sync_ok,
             "last_error": self._last_error or self.ipc.last_error,
             "preview": self.preview(settings),

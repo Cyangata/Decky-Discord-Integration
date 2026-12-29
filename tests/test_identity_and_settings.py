@@ -69,29 +69,53 @@ class TestIdentity(unittest.TestCase):
     def test_format_all_presence_modes(self) -> None:
         bazzite = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n')
 
+        # 1. Generic fallback Client ID (app name is "Steam", so include title cleanly once)
         details, state = format_presence_texts("Sample App", "distro", bazzite, "en")
-        self.assertEqual(details, "Sample App en Bazzite")
-        self.assertEqual(state, "Modo Juego · Bazzite")
+        self.assertEqual(details, "Ejecutando Sample App")
+        self.assertEqual(state, "en Bazzite")
 
         details_en, state_en = format_presence_texts("Sample App", "distro", bazzite, "on")
-        self.assertEqual(details_en, "Sample App on Bazzite")
-        self.assertEqual(state_en, "Gaming Mode · Bazzite")
+        self.assertEqual(details_en, "Running Sample App")
+        self.assertEqual(state_en, "on Bazzite")
 
-        d_steamos, _ = format_presence_texts("Sample App", "steamos", bazzite, "en")
-        self.assertEqual(d_steamos, "Sample App en SteamOS")
+        _, s_steamos = format_presence_texts("Sample App", "steamos", bazzite, "en")
+        self.assertEqual(s_steamos, "en SteamOS")
 
-        d_deck, _ = format_presence_texts("Sample App", "steam_deck", bazzite, "en")
-        self.assertEqual(d_deck, "Sample App en Steam Deck")
+        _, s_deck = format_presence_texts("Sample App", "steam_deck", bazzite, "en")
+        self.assertEqual(s_deck, "en Steam Deck")
 
-        d_sm, _ = format_presence_texts("Sample App", "steam_machine", bazzite, "en")
-        self.assertEqual(d_sm, "Sample App en Steam Machine")
+        _, s_sm = format_presence_texts("Sample App", "steam_machine", bazzite, "en")
+        self.assertEqual(s_sm, "en Steam Machine")
 
-        d_htpc, _ = format_presence_texts("Sample App", "htpc", bazzite, "en")
-        self.assertEqual(d_htpc, "Sample App en HTPC")
+        _, s_htpc = format_presence_texts("Sample App", "htpc", bazzite, "en")
+        self.assertEqual(s_htpc, "en HTPC")
 
         d_only, s_only = format_presence_texts("Sample App", "app_only", bazzite, "en")
         self.assertEqual(d_only, "Sample App")
         self.assertIsNone(s_only)
+
+        # 2. Catalog-matched app (Discord already displays title on Line 1 -> zero repetition)
+        cat_d, cat_s = format_presence_texts(
+            "Celeste",
+            "distro",
+            bazzite,
+            "en",
+            app_name_matches_title=True,
+            session_mode="gaming",
+        )
+        self.assertEqual(cat_d, "en Bazzite")
+        self.assertEqual(cat_s, "Modo Juego")
+
+        cat_act_d, cat_act_s = format_presence_texts(
+            "Celeste",
+            "distro",
+            bazzite,
+            "en",
+            app_name_matches_title=True,
+            activity_text="Capítulo 3",
+        )
+        self.assertEqual(cat_act_d, "Capítulo 3")
+        self.assertEqual(cat_act_s, "en Bazzite")
 
     def test_platform_badges_asset_key_and_external_url(self) -> None:
         bazzite = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n')

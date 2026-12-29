@@ -46,14 +46,19 @@ class MockDiscordIPCServer:
         self.server = await asyncio.start_unix_server(self._handle_client, path=self.socket_path)
 
     async def stop(self) -> None:
-        for w in self._writers:
+        for w in list(self._writers):
             try:
                 w.close()
+                w.transport.abort()
             except Exception:
                 pass
+        self._writers.clear()
         if self.server:
             self.server.close()
-            await self.server.wait_closed()
+            try:
+                await asyncio.wait_for(self.server.wait_closed(), timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
         if os.path.exists(self.socket_path):
             try:
                 os.unlink(self.socket_path)
@@ -204,8 +209,9 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 act = server.received_activities[-1]
                 assert act is not None
                 self.assertEqual(act["type"], 0)
-                self.assertEqual(act["status_display_type"], 2)  # DETAILS promoted
-                self.assertEqual(act["details"], "Sample App en Bazzite")
+                self.assertEqual(act["status_display_type"], 2)  # DETAILS promoted for generic fallback ID
+                self.assertEqual(act["details"], "Ejecutando Sample App")
+                self.assertEqual(act["state"], "en Bazzite")
                 self.assertEqual(act["assets"]["small_image"], "distro_bazzite")
                 self.assertEqual(act["assets"]["small_text"], "Bazzite")
                 self.assertIn("2142790", act["assets"]["large_image"])
@@ -217,12 +223,13 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(ok2)
                 act2 = server.received_activities[-1]
                 assert act2 is not None
-                self.assertEqual(act2["details"], "Sample App en HTPC")
+                self.assertEqual(act2["details"], "Ejecutando Sample App")
+                self.assertEqual(act2["state"], "en HTPC")
                 self.assertEqual(act2["assets"]["small_image"], "device_htpc")
                 self.assertEqual(act2["timestamps"]["start"], first_start_ts)
 
-                # 3. Switch mode to game_only -> only game title, no small badge
-                settings.presence_mode = "game_only"
+                # 3. Switch mode to app_only -> only app title, no small badge
+                settings.presence_mode = "app_only"
                 ok3 = await presence.sync(settings)
                 self.assertTrue(ok3)
                 act3 = server.received_activities[-1]
@@ -277,7 +284,11 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(await presence.sync(settings))
                     self.assertEqual(
                         server2.received_activities[-1]["details"],
-                        "Hades en Steam Deck",
+                        "Ejecutando Hades",
+                    )
+                    self.assertEqual(
+                        server2.received_activities[-1]["state"],
+                        "en Steam Deck",
                     )
                     await ipc.close()
                 finally:
@@ -325,7 +336,8 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 act = strict_server.received_activities[0]
                 assert act is not None
                 self.assertNotIn("status_display_type", act)
-                self.assertEqual(act["details"], "Sample App en Bazzite")
+                self.assertEqual(act["details"], "Ejecutando Sample App")
+                self.assertEqual(act["state"], "en Bazzite")
                 await ipc2.close()
             finally:
                 await strict_server.stop()

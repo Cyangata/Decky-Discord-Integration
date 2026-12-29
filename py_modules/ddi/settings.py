@@ -38,8 +38,12 @@ VALID_PREPOSITIONS = ("en", "on")
 VALID_ICON_ASSET_MODES = ("asset_key", "external_url")
 
 DEFAULT_ICON_BASE_URL = (
+    "https://cdn.jsdelivr.net/gh/Cyangata/"
+    "Decky-Discord-Integration@main/assets/icons"
+)
+LEGACY_ICON_BASE_URLS = (
     "https://raw.githubusercontent.com/Cyangata/"
-    "Decky-Discord-Integration/main/assets/icons"
+    "Decky-Discord-Integration/main/assets/icons",
 )
 # Legacy placeholder/removed IDs that must never be forced onto users
 RETIRED_CLIENT_IDS = ("1319428571048296448", "1586535849888055419")
@@ -177,7 +181,9 @@ class PluginSettings:
         use_custom_client_id = _bool("use_custom_client_id") and bool(client_id)
 
         icon_base_url = _str("icon_base_url", 512).rstrip("/")
-        if icon_base_url and not is_safe_public_https_url(icon_base_url):
+        if icon_base_url in LEGACY_ICON_BASE_URLS or (
+            icon_base_url and not is_safe_public_https_url(icon_base_url)
+        ):
             icon_base_url = defaults.icon_base_url
 
         custom_ipc_socket = _str("custom_ipc_socket_path", 512)
