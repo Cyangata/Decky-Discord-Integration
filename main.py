@@ -405,14 +405,29 @@ class Plugin:
                             changed = True
                             backoff = 3.0 if synced else min(backoff * 1.5, 12.0)
                     else:
-                        # Connect proactively so QAM shows IPC Connected (@user) even before launch
+                        # Connect proactively so QAM shows IPC Connected (@user) even before launch,
+                        # and reliably publish Home Menu when `report_home_menu` is enabled.
+                        home_keepalive_due = (
+                            now_mono - self._last_presence_push_mono
+                        ) >= PRESENCE_KEEPALIVE_INTERVAL_SEC
                         if self._ipc.connected:
                             alive = await self._ipc.ping()
                             if not alive:
                                 changed = True
+                            if settings.report_home_menu and (
+                                not alive
+                                or self._presence._last_payload is None
+                                or home_keepalive_due
+                            ):
+                                if await self._presence.sync(settings):
+                                    self._last_presence_push_mono = now_mono
+                                    changed = True
                         else:
                             connected = await self._presence.ensure_connected(settings)
                             if connected:
+                                if settings.report_home_menu:
+                                    if await self._presence.sync(settings):
+                                        self._last_presence_push_mono = now_mono
                                 changed = True
                                 backoff = 3.0
                             else:
@@ -876,6 +891,7 @@ class Plugin:
         assert self._presence is not None
 
         settings = self._settings_mgr.current
+        cur = self._presence.current_game
         if not app_id or not title:
             self._frontend_game_active = False
             # Before clearing, check if backend /proc still sees an active Steam game
@@ -892,6 +908,16 @@ class Plugin:
                     if self._steam_detector
                     else False
                 )
+                if (
+                    cur is not None
+                    and cur.app_id == detected.app_id
+                    and cur.title == detected.title
+                    and cur.is_private == is_hidden
+                    and self._presence.last_sync_ok
+                    and self._ipc is not None
+                    and self._ipc.connected
+                ):
+                    return {"ok": True, "presence": self._presence.get_status(settings)}
                 ok = await self._presence.set_game(
                     app_id=detected.app_id,
                     title=detected.title,
@@ -901,7 +927,16 @@ class Plugin:
                     is_private=is_hidden,
                 )
             else:
-                ok = await self._presence.clear_game(settings)
+                # Already idle: avoid spamming Discord unless Home Menu needs an initial sync
+                if cur is None and self._presence.last_sync_ok:
+                    if settings.report_home_menu and self._presence._last_payload is None:
+                        ok = await self._presence.sync(settings)
+                    else:
+                        return {"ok": True, "presence": self._presence.get_status(settings)}
+                else:
+                    ok = await self._presence.clear_game(settings)
+                    if settings.report_home_menu:
+                        ok = await self._presence.sync(settings)
         else:
             self._frontend_game_active = True
             backend_hidden = (
@@ -909,6 +944,18 @@ class Plugin:
                 if self._steam_detector
                 else False
             )
+            effective_private = bool(is_private) or backend_hidden
+            # Deduplicate identical recursive state checks so Discord IPC is NEVER spammed
+            if (
+                cur is not None
+                and cur.app_id == str(app_id).strip()
+                and cur.title == str(title).strip()
+                and cur.is_private == effective_private
+                and self._presence.last_sync_ok
+                and self._ipc is not None
+                and self._ipc.connected
+            ):
+                return {"ok": True, "presence": self._presence.get_status(settings)}
             ok = await self._presence.set_game(
                 app_id=str(app_id),
                 title=str(title),
@@ -916,7 +963,7 @@ class Plugin:
                 settings=settings,
                 explicit_icon_url=icon_url or None,
                 source="steam_ui",
-                is_private=bool(is_private) or backend_hidden,
+                is_private=effective_private,
             )
         if ok:
             self._last_presence_push_mono = time.monotonic()

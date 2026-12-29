@@ -1,11 +1,13 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import {
   ButtonItem,
+  ConfirmModal,
   DropdownItem,
   Field,
   PanelSection,
   PanelSectionRow,
   ProgressBarWithInfo,
+  showModal,
   SliderField,
   TextField,
   ToggleField,
@@ -61,6 +63,17 @@ function sanitizeTagInput(raw: string): string {
     .filter((ch) => /\p{L}/u.test(ch))
     .slice(0, 4)
     .join("");
+}
+
+function triggerSteamSoftRestart(): void {
+  try {
+    const win = window as unknown as {
+      SteamClient?: { User?: { StartRestart?: (bPrompt?: boolean) => void } };
+    };
+    win.SteamClient?.User?.StartRestart?.(false);
+  } catch {
+    // Ignore if SteamClient restart helper is unavailable in test environments
+  }
 }
 
 export const PluginPanel: FC = () => {
@@ -454,44 +467,39 @@ export const PluginPanel: FC = () => {
   const canShowAvatar = Boolean(
     integrationEnabled && discordLoggedIn && avatarUrl && avatarUrl !== avatarErrorUrl
   );
-  const discordHandle = presence.discord_user || "";
-  const showUsernameHandle = Boolean(
-    integrationEnabled && discordLoggedIn && discordHandle && !settings.streamer_mode
-  );
+  const showDisplayUsername = !settings.streamer_mode;
+
+  const DISTRO_LABEL_MAP: Record<string, { label: string; slug: string }> = {
+    steamos: { label: "SteamOS", slug: "steamos" },
+    bazzite: { label: "Bazzite", slug: "bazzite" },
+    steam_deck: { label: "Steam Deck", slug: "steam-deck" },
+    steam_machine: { label: "Steam Machine", slug: "steam-machine" },
+    htpc: { label: "PC", slug: "htpc" },
+    ubuntu: { label: "Ubuntu", slug: "ubuntu" },
+    kubuntu: { label: "Kubuntu", slug: "kubuntu" },
+    ubuntustudio: { label: "Ubuntu Studio", slug: "ubuntustudio" },
+    arch: { label: "Arch Linux", slug: "arch" },
+    cachyos: { label: "CachyOS", slug: "cachyos" },
+    pop: { label: "Pop!_OS", slug: "pop" },
+    deepin: { label: "Deepin", slug: "deepin" },
+    fedora: { label: "Fedora", slug: "fedora" },
+    debian: { label: "Debian", slug: "debian" },
+    linux: { label: "Linux", slug: "linux" },
+  };
 
   const platformLabel =
     settings.presence_mode === "distro"
       ? system.distro_name
-      : settings.presence_mode === "steamos"
-        ? "SteamOS"
-        : settings.presence_mode === "bazzite"
-          ? "Bazzite"
-          : settings.presence_mode === "steam_deck"
-            ? "Steam Deck"
-            : settings.presence_mode === "steam_machine"
-              ? "Steam Machine"
-              : settings.presence_mode === "htpc"
-                ? "PC"
-                : settings.presence_mode === "linux"
-                  ? "Linux"
-                  : presence.preview.platform_label || system.distro_name;
+      : DISTRO_LABEL_MAP[settings.presence_mode]?.label ||
+        presence.preview.platform_label ||
+        system.distro_name;
 
   const platformSlug =
     settings.presence_mode === "distro"
       ? system.distro_icon_slug
-      : settings.presence_mode === "steamos"
-        ? "steamos"
-        : settings.presence_mode === "bazzite"
-          ? "bazzite"
-          : settings.presence_mode === "steam_deck"
-            ? "steam-deck"
-            : settings.presence_mode === "steam_machine"
-              ? "steam-machine"
-              : settings.presence_mode === "htpc"
-                ? "htpc"
-                : settings.presence_mode === "linux"
-                  ? "linux"
-                  : presence.preview.platform_icon_slug || system.distro_icon_slug;
+      : DISTRO_LABEL_MAP[settings.presence_mode]?.slug ||
+        presence.preview.platform_icon_slug ||
+        system.distro_icon_slug;
 
   const showPlatformDecor = settings.presence_mode !== "app_only";
   const currentActivity = (presence.current_activity || "").trim();
@@ -505,13 +513,26 @@ export const PluginPanel: FC = () => {
 
   const platformOptions: Array<{ data: PresenceMode; label: string }> = [
     { data: "distro", label: t("platformAutoDetected", { distro: system.distro_name }) },
-    { data: "steamos", label: "SteamOS" },
-    { data: "bazzite", label: "Bazzite" },
     { data: "steam_deck", label: "Steam Deck" },
     { data: "steam_machine", label: "Steam Machine" },
     { data: "htpc", label: "PC" },
-    { data: "linux", label: "Linux" },
     { data: "app_only", label: t("platformAppOnly") },
+  ];
+
+  const osDistroOptions: Array<{ data: PresenceMode; label: string }> = [
+    { data: "distro", label: t("platformAutoDetected", { distro: system.distro_name }) },
+    { data: "steamos", label: "SteamOS" },
+    { data: "bazzite", label: "Bazzite" },
+    { data: "cachyos", label: "CachyOS" },
+    { data: "arch", label: "Arch Linux" },
+    { data: "ubuntu", label: "Ubuntu" },
+    { data: "kubuntu", label: "Kubuntu" },
+    { data: "ubuntustudio", label: "Ubuntu Studio" },
+    { data: "pop", label: "Pop!_OS" },
+    { data: "deepin", label: "Deepin" },
+    { data: "fedora", label: "Fedora" },
+    { data: "debian", label: "Debian" },
+    { data: "linux", label: "Linux" },
   ];
 
   const badgePillStyle = {
@@ -557,61 +578,37 @@ export const PluginPanel: FC = () => {
       {/* ESTADO — tightened top gap below Apagar switch */}
       <div style={{ marginTop: "-14px" }}>
         <PanelSection title={t("statusSectionTitle")}>
-        {/* Status row: rounded square -> username (ellipsis) -> optional pronouns pill -> optional tag pill */}
-        <PanelSectionRow>
-          <div
-            style={{
-              width: "100%",
-              maxWidth: "100%",
-              boxSizing: "border-box",
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "2px 0",
-              minWidth: 0,
-            }}
-          >
-            <span
+        {/* Optional local pronouns & personal tag pills above capsule (zero gap when empty) */}
+        {(cleanPronouns || cleanTag) && (
+          <PanelSectionRow>
+            <div
               style={{
-                width: "10px",
-                height: "10px",
-                borderRadius: "2.5px",
-                background: modeDotColor,
-                flexShrink: 0,
-              }}
-            />
-            <span
-              style={{
-                fontWeight: 600,
-                fontSize: "14px",
-                color:
-                  integrationEnabled && discord.running
-                    ? modeDotColor
-                    : "var(--gpSystemLightGrey, #949BA4)",
+                width: "100%",
+                maxWidth: "100%",
+                boxSizing: "border-box",
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "2px 0",
                 minWidth: 0,
-                flex: "0 1 auto",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
               }}
             >
-              {displayUsername}
-            </span>
-            {cleanPronouns && (
-              <span
-                style={{
-                  ...badgePillStyle,
-                  maxWidth: "34%",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {cleanPronouns}
-              </span>
-            )}
-            {cleanTag && <span style={badgePillStyle}>{cleanTag}</span>}
-          </div>
-        </PanelSectionRow>
+              {cleanPronouns && (
+                <span
+                  style={{
+                    ...badgePillStyle,
+                    maxWidth: "60%",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {cleanPronouns}
+                </span>
+              )}
+              {cleanTag && <span style={badgePillStyle}>{cleanTag}</span>}
+            </div>
+          </PanelSectionRow>
+        )}
 
         {/* Full Steam capsule (84x126, 2:3) + scaled avatar/username/title/platform/timer inside safe margins */}
         <PanelSectionRow>
@@ -698,7 +695,7 @@ export const PluginPanel: FC = () => {
                     boxSizing: "border-box",
                   }}
                 >
-                  <PlatformIconBySlug slug={platformSlug} size={22} />
+                  <PlatformIconBySlug slug={platformSlug} size={25} />
                 </div>
               )}
             </div>
@@ -714,65 +711,59 @@ export const PluginPanel: FC = () => {
                 overflow: "hidden",
               }}
             >
-              {(canShowAvatar || showUsernameHandle) && (
-                <div
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  marginBottom: "8px",
+                  minWidth: 0,
+                }}
+              >
+                {canShowAvatar && (
+                  <img
+                    src={avatarUrl}
+                    alt=""
+                    onError={() => setAvatarErrorUrl(avatarUrl)}
+                    style={{
+                      width: "34px",
+                      height: "34px",
+                      borderRadius: "50%",
+                      objectFit: "cover",
+                      display: "block",
+                      flexShrink: 0,
+                      background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.12))",
+                    }}
+                  />
+                )}
+                <span
                   style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    marginBottom: "8px",
-                    minWidth: 0,
+                    width: "10px",
+                    height: "10px",
+                    borderRadius: "2.5px",
+                    background: modeDotColor,
+                    flexShrink: 0,
                   }}
-                >
-                  {canShowAvatar ? (
-                    <img
-                      src={avatarUrl}
-                      alt=""
-                      onError={() => setAvatarErrorUrl(avatarUrl)}
-                      style={{
-                        width: "36px",
-                        height: "36px",
-                        borderRadius: "50%",
-                        objectFit: "cover",
-                        display: "block",
-                        flexShrink: 0,
-                        background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.12))",
-                      }}
-                    />
-                  ) : (
-                    <div
-                      style={{
-                        width: "36px",
-                        height: "36px",
-                        borderRadius: "50%",
-                        background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.14))",
-                        color: "var(--gpSystemLightestGrey, #FFFFFF)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <ProjectGamepadIcon size={22} />
-                    </div>
-                  )}
-                  {showUsernameHandle && (
-                    <span
-                      style={{
-                        fontSize: "15px",
-                        fontWeight: 500,
-                        color: "var(--gpSystemLightGrey, #949BA4)",
-                        minWidth: 0,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {discordHandle}
-                    </span>
-                  )}
-                </div>
-              )}
+                />
+                {showDisplayUsername && (
+                  <span
+                    style={{
+                      fontSize: "15px",
+                      fontWeight: 600,
+                      color:
+                        integrationEnabled && discord.running
+                          ? modeDotColor
+                          : "var(--gpSystemLightGrey, #949BA4)",
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {displayUsername}
+                  </span>
+                )}
+              </div>
 
               <div
                 style={{
@@ -1066,8 +1057,8 @@ export const PluginPanel: FC = () => {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.85fr)",
-                columnGap: "8px",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                columnGap: "6px",
                 marginTop: "6px",
                 paddingBottom: "8px",
                 width: "100%",
@@ -1220,6 +1211,28 @@ export const PluginPanel: FC = () => {
             </div>
           </PanelSectionRow>
         )}
+
+        {updateInstallState?.ok && updateInstallState.reload_required && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              bottomSeparator="none"
+              onClick={() => {
+                showModal(
+                  <ConfirmModal
+                    strTitle={t("restartAfterUpdateConfirmTitle")}
+                    strDescription={t("restartAfterUpdateConfirmDesc")}
+                    strOKButtonText={t("softRestartConfirmOk")}
+                    strCancelButtonText={t("softRestartConfirmCancel")}
+                    onOK={() => triggerSteamSoftRestart()}
+                  />
+                );
+              }}
+            >
+              {t("restartAfterUpdateBtn")}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
       {/* Hidden Advanced Options (revealed only after 3 presses of "Actualizar" when up-to-date) */}
@@ -1325,7 +1338,26 @@ export const PluginPanel: FC = () => {
               <DropdownItem
                 label={t("platformSelectorLabel")}
                 rgOptions={platformOptions}
-                selectedOption={settings.presence_mode}
+                selectedOption={
+                  platformOptions.some((o) => o.data === settings.presence_mode)
+                    ? settings.presence_mode
+                    : "distro"
+                }
+                onChange={(opt) =>
+                  void patchSettings({ presence_mode: opt.data as PresenceMode })
+                }
+              />
+            </PanelSectionRow>
+
+            <PanelSectionRow>
+              <DropdownItem
+                label={t("osSelectorLabel")}
+                rgOptions={osDistroOptions}
+                selectedOption={
+                  osDistroOptions.some((o) => o.data === settings.presence_mode)
+                    ? settings.presence_mode
+                    : "distro"
+                }
                 onChange={(opt) =>
                   void patchSettings({ presence_mode: opt.data as PresenceMode })
                 }
@@ -1453,6 +1485,7 @@ export const PluginPanel: FC = () => {
       )}
 
       {/* Exact legal notice (justified) + non-focusable touch/mouse-only version footer (Easter Egg) */}
+      <div style={{ marginTop: "-14px" }}>
       <PanelSection>
         <PanelSectionRow>
           <div
@@ -1495,6 +1528,7 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
       </PanelSection>
+      </div>
     </div>
   );
 };

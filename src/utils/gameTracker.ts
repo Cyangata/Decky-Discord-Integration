@@ -173,6 +173,7 @@ function readCurrentRunningGame(): TrackedGame | null {
 export function startGameTracker(): () => void {
   let lastReportedKey = "";
   let lastSteamLoggedIn: boolean | null = null;
+  let ticksSinceReconcile = 0;
   let disposed = false;
 
   const syncSteamAccount = async () => {
@@ -187,14 +188,21 @@ export function startGameTracker(): () => void {
     }
   };
 
-  const syncNow = async (override?: TrackedGame | null) => {
+  /**
+   * Synchronize local SteamUI running-app state with the backend.
+   * When `forceReconcile` is true, sends the current local state even if it
+   * matches `lastReportedKey` so the backend can self-heal after reloads or
+   * missed events; the backend deduplicates identical states so Discord IPC
+   * is never spammed.
+   */
+  const syncNow = async (override?: TrackedGame | null, forceReconcile = false) => {
     if (disposed) return;
     void syncSteamAccount();
     const current = override !== undefined ? override : readCurrentRunningGame();
     const key = current
       ? `${current.appId}:${current.title}:${current.isPrivate ? "1" : "0"}`
       : "";
-    if (key === lastReportedKey) return;
+    if (!forceReconcile && key === lastReportedKey) return;
 
     try {
       if (current) {
@@ -210,8 +218,11 @@ export function startGameTracker(): () => void {
       }
       // Mark as reported ONLY after backend RPC succeeds so startup errors auto-retry
       lastReportedKey = key;
+      ticksSinceReconcile = 0;
     } catch (err) {
       console.warn("[DeckyDiscordIntegration] Failed to report running app:", err);
+      // Clear lastReportedKey so the next recursive tick automatically retries
+      lastReportedKey = "__retry__";
     }
   };
 
@@ -250,10 +261,12 @@ export function startGameTracker(): () => void {
     console.warn("[DeckyDiscordIntegration] Lifetime listener unavailable, using poll:", err);
   }
 
-  // Initial sync + resilient fallback poll every 4 seconds
-  void syncNow();
+  // Initial sync + resilient local check every 4s + recursive backend reconciliation every 20s
+  void syncNow(undefined, true);
   const intervalId = window.setInterval(() => {
-    void syncNow();
+    ticksSinceReconcile += 1;
+    const shouldForce = ticksSinceReconcile >= 5;
+    void syncNow(undefined, shouldForce);
   }, 4000);
 
   return () => {

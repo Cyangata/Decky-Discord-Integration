@@ -72,7 +72,11 @@ const ES_STRINGS = {
   upToDate: "Estás en la última versión (v{version}).",
   updateAvailable: "Nueva versión disponible: v{version}",
   updateInstalledRestart:
-    "v{version} instalada. Reinicia Steam para aplicarla limpiamente.",
+    "v{version} instalada. Reinicia Decky / Steam para aplicarla limpiamente.",
+  restartAfterUpdateBtn: "Reiniciar Decky / Steam",
+  restartAfterUpdateConfirmTitle: "Reiniciar Decky / Steam",
+  restartAfterUpdateConfirmDesc:
+    "Esto hará un reinicio suave de Steam para recargar Decky Loader y aplicar la nueva versión del plugin. Puede cerrar la aplicación en ejecución. ¿Deseas continuar?",
   updateCheckError: "No se pudo comprobar: {error}",
   updateInstallError: "Error al instalar: {error}",
 
@@ -106,7 +110,8 @@ const ES_STRINGS = {
   streamerModeLabel: "Modo streamer",
   streamerModeDesc:
     "Oculta tu nombre de usuario (username) de Discord en la interfaz del plugin.",
-  platformSelectorLabel: "Texto de plataforma",
+  platformSelectorLabel: "Dispositivo / Modo",
+  osSelectorLabel: "Sistema operativo (Distro)",
   platformAutoDetected: "Distro detectada ({distro})",
   platformAppOnly: "Solo nombre de la aplicación",
   pronounsLabel: "Pronombres (local)",
@@ -204,7 +209,11 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   upToDate: "You are on the latest version (v{version}).",
   updateAvailable: "New version available: v{version}",
   updateInstalledRestart:
-    "v{version} installed. Restart Steam to apply cleanly.",
+    "v{version} installed. Restart Decky / Steam to apply cleanly.",
+  restartAfterUpdateBtn: "Restart Decky / Steam",
+  restartAfterUpdateConfirmTitle: "Restart Decky / Steam",
+  restartAfterUpdateConfirmDesc:
+    "This will perform a soft Steam restart to reload Decky Loader and apply the new plugin version. It may close the running application. Continue?",
   updateCheckError: "Could not check updates: {error}",
   updateInstallError: "Install failed: {error}",
 
@@ -235,7 +244,8 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   streamerModeLabel: "Streamer Mode",
   streamerModeDesc:
     "Hides your Discord username handle in the plugin interface.",
-  platformSelectorLabel: "Platform text",
+  platformSelectorLabel: "Device / Mode",
+  osSelectorLabel: "Operating system (Distro)",
   platformAutoDetected: "Detected distro ({distro})",
   platformAppOnly: "Application name only",
   pronounsLabel: "Pronouns (local)",

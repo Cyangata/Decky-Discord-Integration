@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.3.0--rc.1-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.0-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -89,7 +89,7 @@ flowchart LR
 
 ---
 
-## Features (v1.3.0-rc.1)
+## Features (v1.3.0)
 
 ### 1. Native QAM Interface & Privacy Controls
 - **Master switch** (*Turn off* / *Turn on*) controlling the entire integration.
@@ -122,13 +122,12 @@ flowchart LR
 
 ## Changelog
 
-### v1.3.0-rc.1
+### v1.3.0
 - **Steam Private & Hidden App Protection (enabled by default):** Detects Steam Private (`BIsAppPrivate`) and Hidden (`BIsHidden` + local Steam userdata fallback) apps and prevents them from being reported to Discord or shown in the QAM; configurable via *Hide private or hidden applications* in Advanced Options.
-- **Redesigned Native `@decky/ui` QAM Interface:** Full Spanish/English localization (`src/i18n/index.ts`), bold header, *Turn off*/*Turn on* master switch, full `2:3` Steam capsule with monochrome platform badge, Discord profile avatar + username handle with **Streamer Mode**, optional local-only pronouns and 4-letter tag, 3-mode local slider (*Hide App* | *Do Not Disturb* | *Active*) with a 5.5 s non-resetting debounce window, and Desktop Mode status banner.
-- **Hidden Advanced Options & New Easter Egg:** Pressing **Update** installs available updates directly; pressing **Update** 3 times while up to date unlocks Advanced Options. Touching or clicking the version footer triggers the GalaxiaGata Easter Egg (non-focusable with gamepad/keyboard). Deprecated the unstable custom QAM sidebar tab.
-- **Rich Presence & Non-Steam Artwork:** Fixed duplicated titles, converted all icon assets to 8-bit `512×512` RGBA PNGs, redesigned `steam-deck`, `htpc`, `discord-mark`, and added `project-gamepad` fallback artwork, plus zero-key Non-Steam cover resolution (Discord catalog icon → Steam Store public search → Steam custom grid cover).
-- **Flatpak / Flathub Detection & Resilient Installer:** Stripped Decky PyInstaller `LD_LIBRARY_PATH` from host `flatpak` calls with filesystem fallback, added disk-space checks, persistent power-loss resume marker, Flathub missing detection, and Steam/Discord login alerts.
-- **Hardened Self-Updater & One-Line Installer:** Mandatory `.sha256` verification, SemVer 2.0.0 pre-release channel support, automatic cleanup of obsolete runtime files with rollback, non-blocking background settings reconciliation (fixing GamepadUI dropdown freezes), one-time `auto_start_discord` migration from v1.2.1, and `scripts/install.sh` one-line Konsole installer.
+- **Redesigned Native `@decky/ui` QAM Interface:** Full Spanish/English localization (`src/i18n/index.ts`), bold header, *Turn off*/*Turn on* master switch, full `2:3` Steam capsule with monochrome platform badge, Discord profile avatar + status indicator + display name with **Streamer Mode**, optional local-only pronouns and 4-letter tag, 3-mode local slider (*Hide App* | *Do Not Disturb* | *Active*) with a 5.5 s non-resetting debounce window, and Desktop Mode status banner.
+- **Faithful Monochrome Distro & Device Icons:** Dedicated *Device / Mode* and *Operating System (Distro)* selectors with faithful monochrome circular badges for SteamOS, Bazzite, Steam Deck, Steam Machine, PC, CachyOS, Arch Linux, Ubuntu, Kubuntu, Ubuntu Studio, Pop!_OS, Deepin, Fedora, Debian, and Linux.
+- **Self-Healing Recursive App Detection:** Periodic local state reconciliation verifies the running Steam/Non-Steam app (or Home Menu when enabled) and recovers automatically from missed events without spamming Discord IPC.
+- **Hardened Self-Updater, Post-Update Restart & One-Line Installer:** Mandatory `.sha256` verification, SemVer 2.0.0 pre-release channel support, automatic cleanup of obsolete runtime files with transactional rollback, one-click **Restart Decky / Steam** button after updating, non-blocking background settings reconciliation, and `scripts/install.sh` one-line Konsole installer.
 
 ### v1.2.1
 - Fixed non-root self-updater permission handling for root-level documentation files and added transactional rollback on write failures.

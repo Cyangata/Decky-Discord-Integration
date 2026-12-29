@@ -12,6 +12,15 @@ export type PresenceMode =
   | "steam_deck"
   | "steam_machine"
   | "htpc"
+  | "ubuntu"
+  | "kubuntu"
+  | "ubuntustudio"
+  | "arch"
+  | "cachyos"
+  | "pop"
+  | "deepin"
+  | "fedora"
+  | "debian"
   | "linux"
   | "app_only";
 export type PresencePreposition = "en" | "on";

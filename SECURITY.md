@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `1.3.x` (including `1.3.0-rc.1`) | Yes |
+| `1.3.x` | Yes |
 | `1.2.x` | Security fixes only |
 | `< 1.2.0` | No |
 

@@ -82,7 +82,7 @@ class TestPluginLifecycle(unittest.IsolatedAsyncioTestCase):
 
                 # Full status snapshot (obsolete voice module removed; accounts tracked)
                 status = await plugin.get_status()
-                self.assertEqual(status["version"], "1.3.0-rc.1")
+                self.assertEqual(status["version"], "1.3.0")
                 self.assertNotIn("voice", status)
                 self.assertTrue(status["presence"]["ipc_connected"])
                 self.assertTrue(status["accounts"]["discord_logged_in"])

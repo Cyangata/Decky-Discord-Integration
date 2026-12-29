@@ -51,6 +51,15 @@ PUBLIC_FALLBACK_ICON_URLS: Dict[str, str] = {
     "steam-deck": f"{_REPO_CDN_ICONS_BASE}/steam-deck.png",
     "steam-machine": f"{_REPO_CDN_ICONS_BASE}/steam-machine.png",
     "htpc": f"{_REPO_CDN_ICONS_BASE}/htpc.png",
+    "ubuntu": f"{_REPO_CDN_ICONS_BASE}/ubuntu.png",
+    "kubuntu": f"{_REPO_CDN_ICONS_BASE}/kubuntu.png",
+    "ubuntustudio": f"{_REPO_CDN_ICONS_BASE}/ubuntustudio.png",
+    "arch": f"{_REPO_CDN_ICONS_BASE}/arch.png",
+    "cachyos": f"{_REPO_CDN_ICONS_BASE}/cachyos.png",
+    "pop": f"{_REPO_CDN_ICONS_BASE}/pop.png",
+    "deepin": f"{_REPO_CDN_ICONS_BASE}/deepin.png",
+    "fedora": f"{_REPO_CDN_ICONS_BASE}/fedora.png",
+    "debian": f"{_REPO_CDN_ICONS_BASE}/debian.png",
     "linux": f"{_REPO_CDN_ICONS_BASE}/linux.png",
     "project-gamepad": f"{_REPO_CDN_ICONS_BASE}/project-gamepad.png",
     "discord-mark": f"{_REPO_CDN_ICONS_BASE}/project-gamepad.png",
@@ -471,6 +480,10 @@ class PresenceManager:
     @property
     def current_game(self) -> Optional[GameSession]:
         return self._current_game
+
+    @property
+    def last_sync_ok(self) -> bool:
+        return self._last_sync_ok
 
     @property
     def last_payload(self) -> Optional[Dict[str, Any]]:

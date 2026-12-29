@@ -1,5 +1,4 @@
 import { addEventListener, definePlugin, removeEventListener } from "@decky/api";
-import { staticClasses } from "@decky/ui";
 import { ProjectGamepadIcon } from "./components/MonochromeIcons";
 import { PluginPanel } from "./components/PluginPanel";
 import type { DiscordNotificationPayload } from "./types/plugin";
@@ -22,7 +21,6 @@ export default definePlugin(() => {
     name: "Decky Discord Integration",
     titleView: (
       <div
-        className={staticClasses.Title}
         style={{
           fontSize: "20px",
           fontWeight: 700,
@@ -31,8 +29,6 @@ export default definePlugin(() => {
           whiteSpace: "nowrap",
           overflow: "hidden",
           textOverflow: "ellipsis",
-          padding: "0 4px",
-          margin: 0,
         }}
       >
         Discord Integration
