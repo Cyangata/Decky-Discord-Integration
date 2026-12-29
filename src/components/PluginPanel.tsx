@@ -69,6 +69,7 @@ export const PluginPanel: FC = () => {
   const [feedback, setFeedback] = useState<string>("");
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [gameArtErrorUrl, setGameArtErrorUrl] = useState<string>("");
+  const [avatarErrorUrl, setAvatarErrorUrl] = useState<string>("");
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
 
   // Fixed 5.5s non-resetting mode-change window state
@@ -449,6 +450,14 @@ export const PluginPanel: FC = () => {
   const canShowGameArt = Boolean(
     settings.show_game_icon && gameIconUrl && gameIconUrl !== gameArtErrorUrl
   );
+  const avatarUrl = presence.discord_avatar_url || "";
+  const canShowAvatar = Boolean(
+    integrationEnabled && discordLoggedIn && avatarUrl && avatarUrl !== avatarErrorUrl
+  );
+  const discordHandle = presence.discord_user || "";
+  const showUsernameHandle = Boolean(
+    integrationEnabled && discordLoggedIn && discordHandle && !settings.streamer_mode
+  );
 
   const platformLabel =
     settings.presence_mode === "distro"
@@ -695,8 +704,68 @@ export const PluginPanel: FC = () => {
               )}
             </div>
 
-            {/* Harmoniously scaled app title, platform label, and elapsed timer */}
+            {/* Right column: Discord avatar + username (same color as "en Bazzite"), then app title, platform, timer */}
             <div style={{ minWidth: 0, flex: 1 }}>
+              {(canShowAvatar || showUsernameHandle) && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    marginBottom: "6px",
+                    minWidth: 0,
+                  }}
+                >
+                  {canShowAvatar ? (
+                    <img
+                      src={avatarUrl}
+                      alt=""
+                      onError={() => setAvatarErrorUrl(avatarUrl)}
+                      style={{
+                        width: "28px",
+                        height: "28px",
+                        borderRadius: "50%",
+                        objectFit: "cover",
+                        display: "block",
+                        flexShrink: 0,
+                        background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.12))",
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: "28px",
+                        height: "28px",
+                        borderRadius: "50%",
+                        background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.14))",
+                        color: "var(--gpSystemLightestGrey, #FFFFFF)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <ProjectGamepadIcon size={17} />
+                    </div>
+                  )}
+                  {showUsernameHandle && (
+                    <span
+                      style={{
+                        fontSize: "13px",
+                        fontWeight: 500,
+                        color: "var(--gpSystemLightGrey, #949BA4)",
+                        minWidth: 0,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {discordHandle}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div
                 style={{
                   fontSize: "16px",
@@ -1212,6 +1281,15 @@ export const PluginPanel: FC = () => {
                 description={t("reportHomeMenuDesc")}
                 checked={settings.report_home_menu}
                 onChange={(val) => void patchSettings({ report_home_menu: val })}
+              />
+            </PanelSectionRow>
+
+            <PanelSectionRow>
+              <ToggleField
+                label={t("streamerModeLabel")}
+                description={t("streamerModeDesc")}
+                checked={settings.streamer_mode}
+                onChange={(val) => void patchSettings({ streamer_mode: val })}
               />
             </PanelSectionRow>
 

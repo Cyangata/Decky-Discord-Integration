@@ -71,6 +71,27 @@ class GameSession:
         return asdict(self)
 
 
+def build_discord_avatar_url(user_info: Optional[Dict[str, Any]]) -> Optional[str]:
+    """
+    Build the official public Discord CDN avatar URL from Local IPC READY
+    `data.user` fields (`id`, `avatar`, `discriminator`) without using tokens.
+    """
+    if not isinstance(user_info, dict):
+        return None
+    uid = str(user_info.get("id") or "").strip()
+    if not uid.isdigit():
+        return None
+    avatar_hash = str(user_info.get("avatar") or "").strip()
+    if avatar_hash and all(c.isalnum() or c in ("_", "-") for c in avatar_hash) and len(avatar_hash) <= 64:
+        return f"https://cdn.discordapp.com/avatars/{uid}/{avatar_hash}.png?size=128"
+    disc = str(user_info.get("discriminator") or "").strip()
+    if disc.isdigit() and disc != "0":
+        idx = int(disc) % 5
+    else:
+        idx = (int(uid) >> 22) % 6
+    return f"https://cdn.discordapp.com/embed/avatars/{idx}.png"
+
+
 class GameArtworkResolver:
     """Resolves game cover/icon HTTPS URLs for Discord Rich Presence `large_image`."""
 
@@ -952,6 +973,7 @@ class PresenceManager:
             "discord_logged_in": discord_logged_in,
             "discord_user": username,
             "discord_display_name": display_name,
+            "discord_avatar_url": build_discord_avatar_url(user_info) if discord_logged_in else None,
             "current_game": self._current_game.to_dict() if self._current_game else None,
             "current_activity": self._current_activity,
             "last_discord_assets": self._last_discord_assets,

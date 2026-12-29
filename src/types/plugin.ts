@@ -29,6 +29,7 @@ export interface PluginSettings {
   presence_mode: PresenceMode;
   presence_preposition: PresencePreposition;
   report_home_menu: boolean;
+  streamer_mode: boolean;
   user_pronouns: string;
   user_tag: string;
   show_game_icon: boolean;
@@ -139,6 +140,7 @@ export interface PresenceStatus {
   discord_logged_in?: boolean;
   discord_user: string | null;
   discord_display_name?: string | null;
+  discord_avatar_url?: string | null;
   current_game: GameSession | null;
   current_activity?: string | null;
   last_discord_assets?: Record<string, unknown> | null;

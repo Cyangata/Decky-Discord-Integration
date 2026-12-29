@@ -100,6 +100,9 @@ const ES_STRINGS = {
   reportHomeMenuLabel: "Reportar Menú de inicio en Discord",
   reportHomeMenuDesc:
     "Muestra «Menú de inicio» en Discord cuando no haya ninguna aplicación en ejecución.",
+  streamerModeLabel: "Modo streamer",
+  streamerModeDesc:
+    "Oculta tu nombre de usuario (username) de Discord en la interfaz del plugin.",
   platformSelectorLabel: "Texto de plataforma",
   platformAutoDetected: "Distro detectada ({distro})",
   platformAppOnly: "Solo nombre de la aplicación",
@@ -223,6 +226,9 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   reportHomeMenuLabel: "Report Home Menu on Discord",
   reportHomeMenuDesc:
     "Shows \"Home Menu\" on Discord when no application is running.",
+  streamerModeLabel: "Streamer Mode",
+  streamerModeDesc:
+    "Hides your Discord username handle in the plugin interface.",
   platformSelectorLabel: "Platform text",
   platformAutoDetected: "Detected distro ({distro})",
   platformAppOnly: "Application name only",

@@ -154,6 +154,7 @@ class TestSettingsManager(unittest.TestCase):
             self.assertEqual(loaded.presence_mode, "distro")
             self.assertTrue(loaded.auto_start_discord)
             self.assertFalse(loaded.report_home_menu)
+            self.assertFalse(loaded.streamer_mode)
             self.assertEqual(loaded.user_pronouns, "")
             self.assertEqual(loaded.user_tag, "")
             self.assertFalse(loaded.include_prereleases)

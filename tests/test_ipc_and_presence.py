@@ -393,6 +393,19 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(url, expected)
             mock_search.assert_called_once_with("Hades (Heroic)")
 
+    def test_build_discord_avatar_url(self) -> None:
+        from ddi.presence import build_discord_avatar_url
+
+        self.assertEqual(
+            build_discord_avatar_url({"id": "123456789012345678", "avatar": "a_deadbeef1234"}),
+            "https://cdn.discordapp.com/avatars/123456789012345678/a_deadbeef1234.png?size=128",
+        )
+        default_url = build_discord_avatar_url({"id": "123456789012345678", "avatar": None, "discriminator": "0"})
+        self.assertIsNotNone(default_url)
+        assert default_url is not None
+        self.assertTrue(default_url.startswith("https://cdn.discordapp.com/embed/avatars/"))
+        self.assertIsNone(build_discord_avatar_url(None))
+
 
 if __name__ == "__main__":
     unittest.main()
