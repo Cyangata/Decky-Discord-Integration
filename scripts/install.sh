@@ -149,7 +149,8 @@ verify_and_extract() {
 import hashlib, json, os, re, stat, sys, zipfile
 from pathlib import Path
 
-zip_path, sha_path, stage_dir, folder_name = map(Path, sys.argv[1:4]) + (sys.argv[4],)
+zip_path, sha_path, stage_dir = map(Path, sys.argv[1:4])
+folder_name = sys.argv[4]
 sha_text = sha_path.read_text(encoding="utf-8", errors="ignore")
 m = re.search(r"\b([0-9a-fA-F]{64})\b", sha_text)
 if not m:
