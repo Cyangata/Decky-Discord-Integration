@@ -613,7 +613,7 @@ export const PluginPanel: FC = () => {
           </div>
         </PanelSectionRow>
 
-        {/* Full Steam capsule (72x108, 2:3, uncropped) + monochrome platform logo in bottom-right */}
+        {/* Full Steam capsule (84x126, 2:3) + scaled avatar/username/title/platform/timer inside safe margins */}
         <PanelSectionRow>
           <div
             style={{
@@ -621,8 +621,8 @@ export const PluginPanel: FC = () => {
               maxWidth: "100%",
               boxSizing: "border-box",
               display: "flex",
-              alignItems: "center",
-              gap: "14px",
+              alignItems: "stretch",
+              gap: "16px",
               padding: "6px 0 10px 0",
               opacity: integrationEnabled ? 1 : 0.55,
             }}
@@ -630,18 +630,17 @@ export const PluginPanel: FC = () => {
             <div
               style={{
                 position: "relative",
-                width: "72px",
-                height: "108px",
+                width: "84px",
+                height: "126px",
                 flexShrink: 0,
-                marginRight: "4px",
-                marginBottom: "4px",
+                marginBottom: "6px",
               }}
             >
               {canShowGameArt ? (
                 <div
                   style={{
-                    width: "72px",
-                    height: "108px",
+                    width: "84px",
+                    height: "126px",
                     borderRadius: "6px",
                     overflow: "hidden",
                     background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
@@ -665,8 +664,8 @@ export const PluginPanel: FC = () => {
               ) : (
                 <div
                   style={{
-                    width: "72px",
-                    height: "108px",
+                    width: "84px",
+                    height: "126px",
                     borderRadius: "6px",
                     background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
                     color: "var(--gpSystemLightGrey, #B5BAC1)",
@@ -675,7 +674,7 @@ export const PluginPanel: FC = () => {
                     justifyContent: "center",
                   }}
                 >
-                  <ProjectGamepadIcon size={44} />
+                  <ProjectGamepadIcon size={50} />
                 </div>
               )}
 
@@ -686,11 +685,11 @@ export const PluginPanel: FC = () => {
                     position: "absolute",
                     right: "-6px",
                     bottom: "-6px",
-                    width: "28px",
-                    height: "28px",
+                    width: "34px",
+                    height: "34px",
                     borderRadius: "50%",
                     background: "#18191C",
-                    border: "1.5px solid #FFFFFF",
+                    border: "2px solid #FFFFFF",
                     color: "#FFFFFF",
                     zIndex: 2,
                     display: "flex",
@@ -699,20 +698,29 @@ export const PluginPanel: FC = () => {
                     boxSizing: "border-box",
                   }}
                 >
-                  <PlatformIconBySlug slug={platformSlug} size={18} />
+                  <PlatformIconBySlug slug={platformSlug} size={22} />
                 </div>
               )}
             </div>
 
-            {/* Right column: Discord avatar + username (same color as "en Bazzite"), then app title, platform, timer */}
-            <div style={{ minWidth: 0, flex: 1 }}>
+            {/* Right column: harmoniously scaled avatar + username, title, platform, and timer */}
+            <div
+              style={{
+                minWidth: 0,
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
               {(canShowAvatar || showUsernameHandle) && (
                 <div
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: "8px",
-                    marginBottom: "6px",
+                    gap: "10px",
+                    marginBottom: "8px",
                     minWidth: 0,
                   }}
                 >
@@ -722,8 +730,8 @@ export const PluginPanel: FC = () => {
                       alt=""
                       onError={() => setAvatarErrorUrl(avatarUrl)}
                       style={{
-                        width: "28px",
-                        height: "28px",
+                        width: "36px",
+                        height: "36px",
                         borderRadius: "50%",
                         objectFit: "cover",
                         display: "block",
@@ -734,8 +742,8 @@ export const PluginPanel: FC = () => {
                   ) : (
                     <div
                       style={{
-                        width: "28px",
-                        height: "28px",
+                        width: "36px",
+                        height: "36px",
                         borderRadius: "50%",
                         background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.14))",
                         color: "var(--gpSystemLightestGrey, #FFFFFF)",
@@ -745,13 +753,13 @@ export const PluginPanel: FC = () => {
                         flexShrink: 0,
                       }}
                     >
-                      <ProjectGamepadIcon size={17} />
+                      <ProjectGamepadIcon size={22} />
                     </div>
                   )}
                   {showUsernameHandle && (
                     <span
                       style={{
-                        fontSize: "13px",
+                        fontSize: "15px",
                         fontWeight: 500,
                         color: "var(--gpSystemLightGrey, #949BA4)",
                         minWidth: 0,
@@ -768,10 +776,10 @@ export const PluginPanel: FC = () => {
 
               <div
                 style={{
-                  fontSize: "16px",
+                  fontSize: "18px",
                   fontWeight: 700,
                   color: "var(--gpSystemLightestGrey, #F2F3F5)",
-                  lineHeight: 1.25,
+                  lineHeight: 1.2,
                   overflow: "hidden",
                   display: "-webkit-box",
                   WebkitLineClamp: 2,
@@ -783,10 +791,13 @@ export const PluginPanel: FC = () => {
               {showPlatformDecor && (
                 <div
                   style={{
-                    fontSize: "13px",
+                    fontSize: "14px",
                     color: "var(--gpSystemLightGrey, #949BA4)",
                     marginTop: "4px",
-                    lineHeight: 1.3,
+                    lineHeight: 1.25,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {t("onPlatformPrefix")} {platformLabel}
@@ -796,18 +807,26 @@ export const PluginPanel: FC = () => {
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "7px",
+                  gap: "8px",
                   marginTop: "6px",
-                  fontSize: "13px",
+                  fontSize: "14px",
                   color: currentApp
                     ? "var(--gpColor-Green, #23A55A)"
                     : "var(--gpSystemLightGrey, #8E9297)",
                   fontVariantNumeric: "tabular-nums",
-                  lineHeight: 1.3,
+                  lineHeight: 1.25,
                 }}
               >
-                <FaGamepad size={16} style={{ flexShrink: 0 }} />
-                <span>
+                <FaGamepad size={20} style={{ flexShrink: 0 }} />
+                <span
+                  style={{
+                    minWidth: 0,
+                    overflow: "hidden",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                  }}
+                >
                   {currentApp && currentApp.started_at > 0
                     ? formatElapsedDuration(currentApp.started_at, nowSec)
                     : t("homeMenuIdleSubtitle")}
