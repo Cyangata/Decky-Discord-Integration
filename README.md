@@ -100,12 +100,12 @@ flowchart LR
 - **Hidden Advanced Options:** revealed by pressing **Update** three times when already up to date (when an update is available, **Update** installs it directly).
 
 ### 2. Discord Rich Presence by Distro or Device
-- Supports auto-detected Linux distro, **SteamOS**, **Bazzite**, **Steam Deck**, **Steam Machine**, **HTPC**, **Linux**, or **Application name only** — without repeating the application title.
+- Supports auto-detected Linux distro, **SteamOS**, **Bazzite**, **Steam Deck**, **Steam Machine**, **PC**, **Linux**, or **Application name only** — without repeating the application title.
 - Bundles original monochrome platform badges (`assets/icons/`):
 
-| Bazzite | SteamOS | Steam Deck | Steam Machine | HTPC | Linux |
+| Bazzite | SteamOS | Steam Deck | Steam Machine | PC | Linux |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="assets/icons/bazzite.svg" alt="Bazzite icon" width="44" /> | <img src="assets/icons/steamos.svg" alt="SteamOS icon" width="44" /> | <img src="assets/icons/steam-deck.svg" alt="Steam Deck icon" width="44" /> | <img src="assets/icons/steam-machine.svg" alt="Steam Machine icon" width="44" /> | <img src="assets/icons/htpc.svg" alt="HTPC icon" width="44" /> | <img src="assets/icons/linux.svg" alt="Linux icon" width="44" /> |
+| <img src="assets/icons/bazzite.svg" alt="Bazzite icon" width="44" /> | <img src="assets/icons/steamos.svg" alt="SteamOS icon" width="44" /> | <img src="assets/icons/steam-deck.svg" alt="Steam Deck icon" width="44" /> | <img src="assets/icons/steam-machine.svg" alt="Steam Machine icon" width="44" /> | <img src="assets/icons/htpc.svg" alt="PC icon" width="44" /> | <img src="assets/icons/linux.svg" alt="Linux icon" width="44" /> |
 
 ### 3. Silent Gaming Mode Notifications & Handheld Resilience
 - Forwards Discord DMs, server mentions, and call alerts as silent, non-interactive Steam toasts while blocking Discord audio in Gaming Mode.

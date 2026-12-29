@@ -66,14 +66,18 @@ export const SteamMachineIcon: FC<IconProps> = ({ size = 22, ...props }) => (
 
 export const HtpcIcon: FC<IconProps> = ({ size = 22, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 512 512" fill="none" {...props}>
-    {/* Minimalist PC monitor + gamepad beside it */}
-    <rect x="76" y="116" width="260" height="180" rx="24" stroke="currentColor" strokeWidth="26" />
-    <line x1="206" y1="296" x2="206" y2="344" stroke="currentColor" strokeWidth="26" strokeLinecap="round" />
-    <line x1="146" y1="346" x2="266" y2="346" stroke="currentColor" strokeWidth="26" strokeLinecap="round" />
-    <path
-      d="M276 262 H374 C404 262 428 284 434 314 L442 360 C446 382 428 398 408 388 L376 366 H274 L242 388 C222 398 204 382 208 360 L216 314 C222 284 246 262 276 262 Z"
-      fill="currentColor"
-    />
+    {/* Minimalist PC frame: solid center screen + 4 outward-angled corner brackets */}
+    <rect x="86" y="156" width="340" height="200" rx="6" fill="currentColor" />
+    {/* Dark cutout halos for crisp separation at small badge sizes */}
+    <rect x="84" y="96" width="36" height="90" rx="10" fill="#18191C" stroke="#18191C" strokeWidth="28" strokeLinejoin="round" transform="rotate(-20 102 141)" />
+    <rect x="392" y="96" width="36" height="90" rx="10" fill="#18191C" stroke="#18191C" strokeWidth="28" strokeLinejoin="round" transform="rotate(20 410 141)" />
+    <rect x="84" y="326" width="36" height="90" rx="10" fill="#18191C" stroke="#18191C" strokeWidth="28" strokeLinejoin="round" transform="rotate(20 102 371)" />
+    <rect x="392" y="326" width="36" height="90" rx="10" fill="#18191C" stroke="#18191C" strokeWidth="28" strokeLinejoin="round" transform="rotate(-20 410 371)" />
+    {/* 4 corner brackets */}
+    <rect x="84" y="96" width="36" height="90" rx="10" fill="currentColor" fillOpacity="0.78" transform="rotate(-20 102 141)" />
+    <rect x="392" y="96" width="36" height="90" rx="10" fill="currentColor" fillOpacity="0.78" transform="rotate(20 410 141)" />
+    <rect x="84" y="326" width="36" height="90" rx="10" fill="currentColor" fillOpacity="0.78" transform="rotate(20 102 371)" />
+    <rect x="392" y="326" width="36" height="90" rx="10" fill="currentColor" fillOpacity="0.78" transform="rotate(-20 410 371)" />
   </svg>
 );
 

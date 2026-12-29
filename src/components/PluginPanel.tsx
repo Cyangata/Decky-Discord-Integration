@@ -471,7 +471,7 @@ export const PluginPanel: FC = () => {
             : settings.presence_mode === "steam_machine"
               ? "Steam Machine"
               : settings.presence_mode === "htpc"
-                ? "HTPC"
+                ? "PC"
                 : settings.presence_mode === "linux"
                   ? "Linux"
                   : presence.preview.platform_label || system.distro_name;
@@ -509,7 +509,7 @@ export const PluginPanel: FC = () => {
     { data: "bazzite", label: "Bazzite" },
     { data: "steam_deck", label: "Steam Deck" },
     { data: "steam_machine", label: "Steam Machine" },
-    { data: "htpc", label: "HTPC" },
+    { data: "htpc", label: "PC" },
     { data: "linux", label: "Linux" },
     { data: "app_only", label: t("platformAppOnly") },
   ];

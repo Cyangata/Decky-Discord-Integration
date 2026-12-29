@@ -1,23 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Outer circular badge matching Steam Deck / Steam Machine / SteamOS / Bazzite -->
   <circle cx="256" cy="256" r="240" fill="#18191C" stroke="#FFFFFF" stroke-width="14"/>
-  <!-- Minimalist HTPC: clean PC monitor on the left + bold gamepad beside it for high legibility at small sizes -->
-  <rect x="92" y="138" width="244" height="170" rx="22" stroke="#FFFFFF" stroke-width="24" fill="none"/>
-  <line x1="214" y1="308" x2="214" y2="352" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
-  <line x1="156" y1="354" x2="272" y2="354" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
-  <!-- Solid minimalist gamepad on bottom-right with dark halo cutout for separation -->
-  <path
-    d="M274 268 H364 C392 268 414 288 420 316 L428 358 C432 378 414 394 396 384 L366 364 H272 L242 384 C224 394 206 378 210 358 L218 316 C224 288 246 268 274 268 Z"
-    fill="#18191C"
-    stroke="#18191C"
-    stroke-width="26"
-    stroke-linejoin="round"
-  />
-  <path
-    d="M274 268 H364 C392 268 414 288 420 316 L428 358 C432 378 414 394 396 384 L366 364 H272 L242 384 C224 394 206 378 210 358 L218 316 C224 288 246 268 274 268 Z"
-    fill="#FFFFFF"
-  />
-  <rect x="256" y="302" width="14" height="36" rx="4" fill="#18191C"/>
-  <rect x="245" y="313" width="36" height="14" rx="4" fill="#18191C"/>
-  <circle cx="364" cy="310" r="11" fill="#18191C"/>
-  <circle cx="342" cy="332" r="11" fill="#18191C"/>
+
+  <!-- Minimalist PC frame: solid white center screen + 4 outward-angled monochrome corner brackets -->
+  <rect x="116" y="172" width="280" height="168" rx="4" fill="#FFFFFF"/>
+
+  <!-- Dark cutout halos around the 4 corner brackets for crisp separation -->
+  <rect x="114" y="122" width="28" height="74" rx="8" fill="#18191C" stroke="#18191C" stroke-width="24" stroke-linejoin="round" transform="rotate(-20 128 159)"/>
+  <rect x="370" y="122" width="28" height="74" rx="8" fill="#18191C" stroke="#18191C" stroke-width="24" stroke-linejoin="round" transform="rotate(20 384 159)"/>
+  <rect x="114" y="316" width="28" height="74" rx="8" fill="#18191C" stroke="#18191C" stroke-width="24" stroke-linejoin="round" transform="rotate(20 128 353)"/>
+  <rect x="370" y="316" width="28" height="74" rx="8" fill="#18191C" stroke="#18191C" stroke-width="24" stroke-linejoin="round" transform="rotate(-20 384 353)"/>
+
+  <!-- 4 monochrome corner brackets (subtle contrast against solid white screen) -->
+  <rect x="114" y="122" width="28" height="74" rx="8" fill="#C4C7CC" transform="rotate(-20 128 159)"/>
+  <rect x="370" y="122" width="28" height="74" rx="8" fill="#C4C7CC" transform="rotate(20 384 159)"/>
+  <rect x="114" y="316" width="28" height="74" rx="8" fill="#C4C7CC" transform="rotate(20 128 353)"/>
+  <rect x="370" y="316" width="28" height="74" rx="8" fill="#C4C7CC" transform="rotate(-20 384 353)"/>
 </svg>

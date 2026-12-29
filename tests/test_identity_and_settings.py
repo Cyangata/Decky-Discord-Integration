@@ -88,7 +88,7 @@ class TestIdentity(unittest.TestCase):
         self.assertEqual(s_sm, "en Steam Machine")
 
         _, s_htpc = format_presence_texts("Sample App", "htpc", bazzite, "en")
-        self.assertEqual(s_htpc, "en HTPC")
+        self.assertEqual(s_htpc, "en PC")
 
         d_only, s_only = format_presence_texts("Sample App", "app_only", bazzite, "en")
         self.assertEqual(d_only, "Sample App")
@@ -121,7 +121,7 @@ class TestIdentity(unittest.TestCase):
         bazzite = self._detect_with_files('ID=bazzite\nNAME="Bazzite"\n')
 
         label, img, slug = resolve_platform_badge("htpc", bazzite, "asset_key")
-        self.assertEqual((label, img, slug), ("HTPC", "device_htpc", "htpc"))
+        self.assertEqual((label, img, slug), ("PC", "device_htpc", "htpc"))
 
         label2, img2, slug2 = resolve_platform_badge(
             "steam_machine",

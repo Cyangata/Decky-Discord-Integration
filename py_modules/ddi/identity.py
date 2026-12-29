@@ -33,7 +33,7 @@ DEVICE_LABELS: Dict[str, Tuple[str, str]] = {
     "bazzite": ("Bazzite", "bazzite"),
     "steam_deck": ("Steam Deck", "steam-deck"),
     "steam_machine": ("Steam Machine", "steam-machine"),
-    "htpc": ("HTPC", "htpc"),
+    "htpc": ("PC", "htpc"),
     "linux": ("Linux", "linux"),
 }
 

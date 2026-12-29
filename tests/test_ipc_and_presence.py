@@ -217,14 +217,14 @@ class TestIPCAndPresence(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("2142790", act["assets"]["large_image"])
                 first_start_ts = act["timestamps"]["start"]
 
-                # 2. Switch mode mid-game to HTPC -> preserves start timestamp & updates badge
+                # 2. Switch mode mid-game to PC -> preserves start timestamp & updates badge
                 settings.presence_mode = "htpc"
                 ok2 = await presence.sync(settings)
                 self.assertTrue(ok2)
                 act2 = server.received_activities[-1]
                 assert act2 is not None
                 self.assertEqual(act2["details"], "Ejecutando Sample App")
-                self.assertEqual(act2["state"], "en HTPC")
+                self.assertEqual(act2["state"], "en PC")
                 self.assertEqual(act2["assets"]["small_image"], "device_htpc")
                 self.assertEqual(act2["timestamps"]["start"], first_start_ts)
 
