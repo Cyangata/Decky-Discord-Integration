@@ -51,6 +51,8 @@ from ddi.updater import PluginUpdater
 
 PRESENCE_KEEPALIVE_INTERVAL_SEC = 60.0
 SUSPEND_WAKE_THRESHOLD_SEC = 10.0
+APP_CHANGE_DEBOUNCE_SEC = 5.0
+FRONTEND_HEARTBEAT_STALE_SEC = 45.0
 
 
 def detect_suspend_gap(
@@ -86,6 +88,10 @@ class Plugin:
         self._updater: Optional[PluginUpdater] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
         self._reconcile_task: Optional[asyncio.Task[None]] = None
+        self._app_change_task: Optional[asyncio.Task[None]] = None
+        self._pending_app_report: Optional[Dict[str, Any]] = None
+        self._app_change_debounce_sec: float = APP_CHANGE_DEBOUNCE_SEC
+        self._frontend_last_report_mono: float = 0.0
         self._background_tasks: Set[asyncio.Task[Any]] = set()
         self._frontend_game_active: bool = False
         self._steam_logged_in_frontend: Optional[bool] = None
@@ -231,10 +237,19 @@ class Plugin:
 
     async def _reconcile_backend_game(self, settings: Any) -> bool:
         """
-        Fallback game detector via /proc + Steam appmanifest_*.acf when Steam UI
-        frontend events did not report a running game. Returns True if game changed.
+        Fallback game detector via /proc + Steam appmanifest_*.acf ONLY when
+        SteamUI frontend has not reported yet (fast boot) or has gone stale
+        (>45s without a heartbeat). When SteamUI is actively reporting, trust
+        SteamUI as authoritative so orphaned host processes never override it.
         """
-        if self._frontend_game_active or not self._steam_detector or not self._presence:
+        if not self._steam_detector or not self._presence:
+            return False
+        if self._frontend_game_active:
+            return False
+        if (
+            self._frontend_last_report_mono > 0.0
+            and (time.monotonic() - self._frontend_last_report_mono) < FRONTEND_HEARTBEAT_STALE_SEC
+        ):
             return False
 
         detected = await asyncio.to_thread(self._steam_detector.detect_running_game)
@@ -555,6 +570,15 @@ class Plugin:
         if self._background_tasks:
             await asyncio.gather(*self._background_tasks, return_exceptions=True)
             self._background_tasks.clear()
+
+        if self._app_change_task and not self._app_change_task.done():
+            self._app_change_task.cancel()
+            try:
+                await self._app_change_task
+            except asyncio.CancelledError:
+                pass
+            self._app_change_task = None
+            self._pending_app_report = None
 
         if self._reconcile_task and not self._reconcile_task.done():
             self._reconcile_task.cancel()
@@ -878,15 +902,15 @@ class Plugin:
         await self._emit_status_update()
         return result
 
-    async def report_running_game(
+    async def _apply_app_report(
         self,
-        app_id: str = "",
-        title: str = "",
-        is_steam_game: bool = True,
-        icon_url: str = "",
-        is_private: bool = False,
-    ) -> Dict[str, Any]:
-        self._ensure_initialized()
+        app_id: str,
+        title: str,
+        is_steam_game: bool,
+        icon_url: str,
+        is_private: bool,
+    ) -> bool:
+        """Commit the settled running-app (or idle) state to PresenceManager."""
         assert self._settings_mgr is not None
         assert self._presence is not None
 
@@ -894,49 +918,17 @@ class Plugin:
         cur = self._presence.current_game
         if not app_id or not title:
             self._frontend_game_active = False
-            # Before clearing, check if backend /proc still sees an active Steam game
-            detected = (
-                await asyncio.to_thread(self._steam_detector.detect_running_game)
-                if self._steam_detector
-                else None
-            )
-            if detected is not None:
-                is_hidden = (
-                    await asyncio.to_thread(
-                        self._steam_detector.is_app_hidden, detected.app_id
-                    )
-                    if self._steam_detector
-                    else False
-                )
-                if (
-                    cur is not None
-                    and cur.app_id == detected.app_id
-                    and cur.title == detected.title
-                    and cur.is_private == is_hidden
-                    and self._presence.last_sync_ok
-                    and self._ipc is not None
-                    and self._ipc.connected
-                ):
-                    return {"ok": True, "presence": self._presence.get_status(settings)}
-                ok = await self._presence.set_game(
-                    app_id=detected.app_id,
-                    title=detected.title,
-                    is_steam_game=detected.is_steam_game,
-                    settings=settings,
-                    source="backend_proc",
-                    is_private=is_hidden,
-                )
-            else:
-                # Already idle: avoid spamming Discord unless Home Menu needs an initial sync
-                if cur is None and self._presence.last_sync_ok:
-                    if settings.report_home_menu and self._presence._last_payload is None:
-                        ok = await self._presence.sync(settings)
-                    else:
-                        return {"ok": True, "presence": self._presence.get_status(settings)}
+            # Trust live SteamUI's authoritative idle state instead of falling back
+            # to potentially orphaned /proc processes.
+            if cur is None and self._presence.last_sync_ok:
+                if settings.report_home_menu and self._presence._last_payload is None:
+                    ok = await self._presence.sync(settings)
                 else:
-                    ok = await self._presence.clear_game(settings)
-                    if settings.report_home_menu:
-                        ok = await self._presence.sync(settings)
+                    return True
+            else:
+                ok = await self._presence.clear_game(settings)
+                if settings.report_home_menu:
+                    ok = await self._presence.sync(settings)
         else:
             self._frontend_game_active = True
             backend_hidden = (
@@ -955,7 +947,7 @@ class Plugin:
                 and self._ipc is not None
                 and self._ipc.connected
             ):
-                return {"ok": True, "presence": self._presence.get_status(settings)}
+                return True
             ok = await self._presence.set_game(
                 app_id=str(app_id),
                 title=str(title),
@@ -968,6 +960,88 @@ class Plugin:
         if ok:
             self._last_presence_push_mono = time.monotonic()
         await self._emit_status_update()
+        return ok
+
+    async def report_running_game(
+        self,
+        app_id: str = "",
+        title: str = "",
+        is_steam_game: bool = True,
+        icon_url: str = "",
+        is_private: bool = False,
+    ) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._settings_mgr is not None
+        assert self._presence is not None
+
+        settings = self._settings_mgr.current
+        self._frontend_last_report_mono = time.monotonic()
+        clean_id = str(app_id or "").strip()
+        clean_title = str(title or "").strip()
+
+        # Fast-path no-op when state already matches and no pending transition is open
+        cur = self._presence.current_game
+        if self._pending_app_report is None:
+            if not clean_id or not clean_title:
+                if (
+                    cur is None
+                    and self._presence.last_sync_ok
+                    and (not settings.report_home_menu or self._presence._last_payload is not None)
+                ):
+                    return {"ok": True, "presence": self._presence.get_status(settings)}
+            elif (
+                cur is not None
+                and cur.app_id == clean_id
+                and cur.title == clean_title
+                and cur.is_private == bool(is_private)
+                and self._presence.last_sync_ok
+                and self._ipc is not None
+                and self._ipc.connected
+            ):
+                return {"ok": True, "presence": self._presence.get_status(settings)}
+
+        # In live Decky sessions, coalesce rapid open/close/switch bursts inside a
+        # fixed non-resetting window (default 5.0s) so spamming launches/closes can
+        # never trigger IPC races or rate-limit bugs.
+        if self._running and self._app_change_debounce_sec > 0.0:
+            self._pending_app_report = {
+                "app_id": clean_id,
+                "title": clean_title,
+                "is_steam_game": bool(is_steam_game),
+                "icon_url": icon_url or "",
+                "is_private": bool(is_private),
+            }
+            if self._app_change_task is None or self._app_change_task.done():
+                delay = self._app_change_debounce_sec
+
+                async def _flush_window() -> None:
+                    try:
+                        await asyncio.sleep(delay)
+                        pending = self._pending_app_report
+                        self._pending_app_report = None
+                        if pending is not None and self._running:
+                            await self._apply_app_report(**pending)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        self._logger.debug("App change debounce flush warning: %s", exc)
+
+                self._app_change_task = asyncio.create_task(
+                    _flush_window(), name="ddi-app-change-window"
+                )
+            return {
+                "ok": True,
+                "pending": True,
+                "presence": self._presence.get_status(settings),
+            }
+
+        ok = await self._apply_app_report(
+            app_id=clean_id,
+            title=clean_title,
+            is_steam_game=bool(is_steam_game),
+            icon_url=icon_url or "",
+            is_private=bool(is_private),
+        )
         return {"ok": ok, "presence": self._presence.get_status(settings)}
 
     async def send_test_notification(self) -> Dict[str, Any]:

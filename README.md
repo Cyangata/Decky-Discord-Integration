@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.3.0-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.1-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -121,6 +121,11 @@ flowchart LR
 ---
 
 ## Changelog
+
+### v1.3.1
+- **Orphaned & Stopped Process Filtering:** `SteamProcessDetector` now ignores stopped/frozen (`T`/`t`), zombie (`Z`), and dead (`X`) processes as well as orphaned Steam `reaper` trees reparented to `systemd --user` or PID 1 after switching from Gaming Mode to Desktop Mode. Live SteamUI idle reports are treated as authoritative over `/proc` fallback.
+- **Anti-Spam App Launch/Close Cooldown:** Rapidly opening, closing, or switching applications is now coalesced inside a fixed 5-second non-resetting window before pushing to Discord IPC, preventing race conditions and rate-limit spam.
+- **One-Line Installer Fix:** Fixed Python 3 `map` unpacking in `scripts/install.sh`.
 
 ### v1.3.0
 - **Steam Private & Hidden App Protection (enabled by default):** Detects Steam Private (`BIsAppPrivate`) and Hidden (`BIsHidden` + local Steam userdata fallback) apps and prevents them from being reported to Discord or shown in the QAM; configurable via *Hide private or hidden applications* in Advanced Options.

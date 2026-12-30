@@ -86,6 +86,49 @@ class TestSteamDetector(unittest.TestCase):
             self.assertEqual(detected.title, "Sample App")
             self.assertTrue(detected.is_steam_game)
 
+    def test_ignores_orphaned_reaper_and_stopped_processes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            steamapps = os.path.join(home, ".local", "share", "Steam", "steamapps")
+            proc = os.path.join(tmp, "proc")
+            os.makedirs(steamapps, exist_ok=True)
+            for pid in ("100", "200", "201", "202"):
+                os.makedirs(os.path.join(proc, pid), exist_ok=True)
+
+            with open(os.path.join(steamapps, "appmanifest_1091500.acf"), "w", encoding="utf-8") as fh:
+                fh.write('"AppState"\n{\n"appid"\t"1091500"\n"name"\t"Cyberpunk 2077"\n}\n')
+
+            # PID 100: systemd --user
+            with open(os.path.join(proc, "100", "comm"), "w", encoding="utf-8") as fh:
+                fh.write("systemd\n")
+            with open(os.path.join(proc, "100", "stat"), "w", encoding="utf-8") as fh:
+                fh.write("100 (systemd) S 1 100 100\n")
+
+            # PID 200: orphaned Steam reaper adopted by systemd --user (PPID=100)
+            with open(os.path.join(proc, "200", "cmdline"), "wb") as fh:
+                fh.write(b"/steam/reaper\x00SteamLaunch\x00AppId=1091500\x00--\x00proton\x00")
+            with open(os.path.join(proc, "200", "stat"), "w", encoding="utf-8") as fh:
+                fh.write("200 (reaper) S 100 200 200\n")
+
+            # PID 201: child of orphaned reaper (even if sleeping 'S') -> must be ignored
+            with open(os.path.join(proc, "201", "cmdline"), "wb") as fh:
+                fh.write(b"Cyberpunk2077.exe\x00")
+            with open(os.path.join(proc, "201", "environ"), "wb") as fh:
+                fh.write(b"SteamAppId=1091500\x00")
+            with open(os.path.join(proc, "201", "stat"), "w", encoding="utf-8") as fh:
+                fh.write("201 (GameThread) S 200 200 200\n")
+
+            # PID 202: stopped ('T') process with SteamAppId -> must be ignored
+            with open(os.path.join(proc, "202", "cmdline"), "wb") as fh:
+                fh.write(b"OtherGame.exe\x00")
+            with open(os.path.join(proc, "202", "environ"), "wb") as fh:
+                fh.write(b"SteamAppId=1091500\x00")
+            with open(os.path.join(proc, "202", "stat"), "w", encoding="utf-8") as fh:
+                fh.write("202 (OtherGame) T 999 202 202\n")
+
+            detector = SteamProcessDetector(user_home=home, proc_root=proc)
+            self.assertIsNone(detector.detect_running_game())
+
 
 if __name__ == "__main__":
     unittest.main()

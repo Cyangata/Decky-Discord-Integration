@@ -66,7 +66,16 @@ IGNORED_CMDLINE_TOKENS = (
     "gamescope-session",
     "plugin_loader",
     "wineserver",
+    "redengineerrorreporter",
+    "crashreporter",
 )
+
+# Linux /proc/<pid>/stat states that represent non-running processes:
+# T = stopped (SIGSTOP / PauseGames), t = tracing stop, Z = zombie, X/x = dead
+INACTIVE_PROC_STATES = frozenset({"T", "t", "Z", "X", "x"})
+
+# Parent process names that indicate a Steam `reaper` was orphaned after Steam exited
+ORPHAN_PARENT_COMMS = frozenset({"systemd", "init"})
 
 
 @dataclass(frozen=True)
@@ -337,29 +346,114 @@ class SteamProcessDetector:
                     continue
         return None
 
+    def _read_proc_stat(self, pid: str) -> Tuple[str, str]:
+        """
+        Parse `(state, ppid)` from `/proc/<pid>/stat` safely even when the
+        process name contains spaces or parentheses. Returns `("R", "")` if
+        `/proc/<pid>/stat` is absent (e.g., minimal unit-test mock dirs).
+        """
+        stat_path = os.path.join(self.proc_root, pid, "stat")
+        try:
+            with open(stat_path, "r", encoding="utf-8", errors="ignore") as fh:
+                raw = fh.read().strip()
+        except OSError:
+            return ("R", "")
+        rparen = raw.rfind(")")
+        if rparen == -1:
+            return ("R", "")
+        fields = raw[rparen + 1 :].split()
+        if len(fields) < 2:
+            return ("R", "")
+        return (fields[0], fields[1])
+
+    def _read_proc_comm(self, pid: str) -> str:
+        if not pid or not pid.isdigit():
+            return ""
+        for fname in ("comm", "cmdline"):
+            path = os.path.join(self.proc_root, pid, fname)
+            try:
+                with open(path, "rb") as fh:
+                    raw = fh.read().split(b"\x00", 1)[0]
+                name = os.path.basename(raw.decode("utf-8", errors="ignore").strip()).lower()
+                if name:
+                    return name
+            except OSError:
+                continue
+        return ""
+
+    def _is_orphaned_reaper(self, ppid: str) -> bool:
+        """
+        Return True when a Steam `reaper` wrapper was reparented to PID 1 or
+        `systemd --user` after its parent Steam session exited (e.g. Gaming Mode
+        -> Desktop Mode handoff with a hung/paused Proton process).
+        """
+        if not ppid:
+            return False
+        if ppid == "1":
+            return True
+        parent_comm = self._read_proc_comm(ppid)
+        return parent_comm in ORPHAN_PARENT_COMMS
+
     def detect_running_game(self) -> Optional[DetectedSteamGame]:
-        """Single-pass scan of /proc for SteamAppId environ and SteamLaunch reaper."""
+        """
+        Single-pass scan of /proc for active Steam games, strictly filtering out:
+          - stopped/frozen (`T`/`t`), zombie (`Z`), or dead (`X`) processes
+          - orphaned `reaper SteamLaunch` wrappers reparented to `systemd --user` / PID 1
+            and every descendant process rooted under an orphaned reaper
+        """
         if not os.path.isdir(self.proc_root):
             return None
 
-        counts: Dict[str, int] = {}
-        for entry in os.listdir(self.proc_root):
-            if not entry.isdigit():
-                continue
-            proc_dir = os.path.join(self.proc_root, entry)
+        # Pre-scan stat table for ppid ancestry & inactive process filtering
+        ppid_map: Dict[str, str] = {}
+        state_map: Dict[str, str] = {}
+        entries = [e for e in os.listdir(self.proc_root) if e.isdigit()]
+        for pid in entries:
+            st, ppid = self._read_proc_stat(pid)
+            state_map[pid] = st
+            if ppid:
+                ppid_map[pid] = ppid
 
-            # Read cmdline once per PID (used for both reaper detection & noise filtering)
+        orphaned_reaper_pids: Set[str] = set()
+        cmdlines: Dict[str, str] = {}
+        for pid in entries:
             try:
-                with open(os.path.join(proc_dir, "cmdline"), "rb") as cfh:
+                with open(os.path.join(self.proc_root, pid, "cmdline"), "rb") as cfh:
                     raw_cmd = cfh.read()
             except OSError:
                 continue
             if not raw_cmd:
                 continue
             cmdline = raw_cmd.replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            cmdlines[pid] = cmdline
+            if "SteamLaunch" in cmdline and "AppId=" in cmdline:
+                if self._is_orphaned_reaper(ppid_map.get(pid, "")):
+                    orphaned_reaper_pids.add(pid)
+
+        def _has_orphaned_ancestor(pid: str) -> bool:
+            if not orphaned_reaper_pids:
+                return False
+            cur = pid
+            for _ in range(16):
+                if cur in orphaned_reaper_pids:
+                    return True
+                parent = ppid_map.get(cur, "")
+                if not parent or parent == cur or parent == "0":
+                    return False
+                cur = parent
+            return False
+
+        counts: Dict[str, int] = {}
+        for pid, cmdline in cmdlines.items():
+            # Ignore stopped/frozen/zombie processes and orphaned reaper subtrees
+            if state_map.get(pid, "R") in INACTIVE_PROC_STATES:
+                continue
+            if _has_orphaned_ancestor(pid):
+                continue
+
             cmdline_low = cmdline.lower()
 
-            # Signal 1: Steam's host `reaper SteamLaunch AppId=<id>` wrapper
+            # Signal 1: Steam's live host `reaper SteamLaunch AppId=<id>` wrapper
             m_reaper = re.search(r"SteamLaunch\s+AppId=(\d+)", cmdline)
             if m_reaper:
                 aid = m_reaper.group(1)
@@ -372,7 +466,7 @@ class SteamProcessDetector:
 
             # Signal 2: Process environ carrying SteamAppId / SteamGameId
             try:
-                with open(os.path.join(proc_dir, "environ"), "rb") as efh:
+                with open(os.path.join(self.proc_root, pid, "environ"), "rb") as efh:
                     raw_env = efh.read()
             except OSError:
                 continue
