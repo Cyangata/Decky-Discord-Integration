@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.3.1-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.2-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -121,6 +121,11 @@ flowchart LR
 ---
 
 ## Changelog
+
+### v1.3.2
+- **Replaced Indie "Steam" Fallback with Official Project App (`Decky Integration`):** Unlisted apps and Home Menu now use the dedicated public project Discord Application (`1588317358739558512`) instead of Discord catalog entry `1441992353979170936` (an unrelated indie game named "Steam"). Zero Developer Portal setup required for end users.
+- **Minimalist Discord Rich Presence Card:** Catalog-matched games now display only the real game title, cover art, monochrome platform badge, `en {platform}`, and elapsed time (removing extra `Modo Juego` / `Modo Escritorio` clutter).
+- **Exact Cover Art for 21,900+ Games & Smarter Non-Steam Matching:** Fixed `catalog.py` to index Discord's real `cover_image_hash` and `icon_hash` fields (bumping cache schema to v3), added 3-tier matching (`steam_sku` → `exact` → `normalized`) with bare-dict `third_party_skus` and collision protection, stripped emulator/region/edition brackets (`(Wii U)`, `[Cemu]`, `(USA)`, etc.), tightened Steam Store fallback matching to prevent false-positive indie covers, and passed `GetVerticalCapsuleURLForApp` on the fast launch path while ignoring Discord shortcuts.
 
 ### v1.3.1
 - **Orphaned & Stopped Process Filtering:** `SteamProcessDetector` now ignores stopped/frozen (`T`/`t`), zombie (`Z`), and dead (`X`) processes as well as orphaned Steam `reaper` trees reparented to `systemd --user` or PID 1 after switching from Gaming Mode to Desktop Mode. Live SteamUI idle reports are treated as authoritative over `/proc` fallback.

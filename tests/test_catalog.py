@@ -34,9 +34,22 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                     {
                         "id": "1382615456007061514",
                         "name": "Stellar Blade",
-                        "icon": "a1b2c3d4e5f67890abcdef",
+                        "icon_hash": "a1b2c3d4e5f67890abcdef",
                         "aliases": [],
                         "third_party_skus": [],
+                    },
+                    {
+                        "id": "1442727160535056384",
+                        "name": "The Legend of Zelda: Breath of the Wild",
+                        "cover_image_hash": "2bd25c94fade3919b0a4a2b8ca856274",
+                        "icon_hash": None,
+                        "aliases": [],
+                        "third_party_skus": [],
+                    },
+                    {
+                        "id": "777777777777777777",
+                        "name": "Single SKU Dict Game",
+                        "third_party_skus": {"distributor": "steam", "id": "555555"},
                     },
                     {
                         "id": "1441992353979170936",
@@ -60,8 +73,24 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                 "https://cdn.discordapp.com/app-icons/1382615456007061514/a1b2c3d4e5f67890abcdef.png?size=512",
             )
 
+            # Emulated / Steam ROM Manager bracketed title resolves to real Zelda ID + cover_image_hash
+            cid_z, src_z = await cat2.resolve_for_game(
+                "3200000001", "The Legend of Zelda: Breath of the Wild (Wii U) [Cemu]"
+            )
+            self.assertEqual((cid_z, src_z), ("1442727160535056384", "catalog_title"))
+            self.assertEqual(
+                cat2.resolve_icon_url(cid_z),
+                "https://cdn.discordapp.com/app-icons/1442727160535056384/2bd25c94fade3919b0a4a2b8ca856274.png?size=512",
+            )
+
+            # Bare dict third_party_skus works cleanly
+            cid_sku, src_sku = await cat2.resolve_for_game("555555", "Anything")
+            self.assertEqual((cid_sku, src_sku), ("777777777777777777", "catalog_steam_sku"))
+
+            # Unlisted game falls back to project public ID (Decky Integration), NEVER indie "Steam"
             cid3, src3 = await cat2.resolve_for_game("99999999", "My Custom Indie Game")
-            self.assertEqual((cid3, src3), (OFFICIAL_STEAM_APP_ID, "catalog_steam_fallback"))
+            self.assertEqual((cid3, src3), ("1588317358739558512", "catalog_steam_fallback"))
+            self.assertEqual(OFFICIAL_STEAM_APP_ID, "1588317358739558512")
 
     async def test_deleted_custom_client_id_4000_falls_back_to_official_catalog(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -170,9 +199,9 @@ class TestDiscordCatalog(unittest.IsolatedAsyncioTestCase):
                     [h["client_id"] for h in server.handshakes],
                     ["999888777666555", "1402418342127472751"],
                 )
-                # Matched catalog app: Discord already shows "Hades" as Line 1, so no title repetition!
-                self.assertEqual(server.received_activities[-1]["details"], "en SteamOS")
-                self.assertEqual(server.received_activities[-1]["state"], "Modo Juego")
+                # Matched catalog app: minimalist card (real game title + "en SteamOS", no extra clutter)
+                self.assertNotIn("details", server.received_activities[-1])
+                self.assertEqual(server.received_activities[-1]["state"], "en SteamOS")
             finally:
                 try:
                     await ipc.close()

@@ -166,20 +166,25 @@ class GameArtworkResolver:
 
     def _query_steam_store_search(self, title: str) -> Optional[str]:
         """
-        Zero-key public Steam Store search fallback for Non-Steam apps/shortcuts
-        (e.g. Epic/Heroic/GOG/Lutris games). Matches by normalized title and
-        returns the official Steam vertical library capsule or header image URL.
+        High-precision public Steam Store search fallback for Non-Steam apps/shortcuts
+        (e.g. Epic/Heroic/GOG/Lutris games). Strictly rejects loose substring hits
+        so console/Nintendo titles never receive an unrelated Steam indie cover.
         """
-        from .catalog import normalize_game_title, _strip_demo_suffix
+        from .catalog import (
+            _strip_brackets_and_tags,
+            _strip_demo_suffix,
+            normalize_game_title,
+        )
 
-        clean_query = _strip_demo_suffix(normalize_game_title(title))
+        clean_query = _strip_demo_suffix(normalize_game_title(_strip_brackets_and_tags(title)))
         if not clean_query or len(clean_query) < 2:
             return None
+        query_tokens = [tok for tok in clean_query.split() if len(tok) > 1]
         encoded = urllib.parse.quote(clean_query)
         url = f"https://store.steampowered.com/api/storesearch/?term={encoded}&l=english&cc=US"
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "DeckyDiscordIntegration/1.3.0"},
+            headers={"User-Agent": "DeckyDiscordIntegration/1.3.2"},
         )
         try:
             with urllib.request.urlopen(
@@ -191,23 +196,27 @@ class GameArtworkResolver:
                 return None
 
             best_id: Optional[str] = None
-            for item in items[:5]:
+            for item in items[:6]:
                 if not isinstance(item, dict):
                     continue
-                item_name = normalize_game_title(str(item.get("name") or ""))
+                raw_name = str(item.get("name") or "")
+                item_name = _strip_demo_suffix(normalize_game_title(_strip_brackets_and_tags(raw_name)))
                 item_id = str(item.get("id") or "").strip()
-                if not item_id.isdigit():
+                if not item_id.isdigit() or not item_name:
                     continue
-                if item_name == clean_query or _strip_demo_suffix(item_name) == clean_query:
+                # Exact normalized match
+                if item_name == clean_query:
                     best_id = item_id
                     break
-            if best_id is None:
-                first_id = str(items[0].get("id") or "").strip()
-                first_name = normalize_game_title(str(items[0].get("name") or ""))
-                if first_id.isdigit() and (
-                    clean_query in first_name or first_name in clean_query
-                ):
-                    best_id = first_id
+                # High-confidence token match (>= 85% Jaccard overlap on multi-word titles)
+                if len(query_tokens) >= 2:
+                    item_tokens = [tok for tok in item_name.split() if len(tok) > 1]
+                    if item_tokens:
+                        q_set, i_set = set(query_tokens), set(item_tokens)
+                        jaccard = len(q_set & i_set) / len(q_set | i_set)
+                        if jaccard >= 0.85:
+                            best_id = item_id
+                            break
             if not best_id:
                 return None
 
@@ -518,11 +527,12 @@ class PresenceManager:
 
         activity: Dict[str, Any] = {
             "type": 0,
-            "details": details,
         }
-        # Promote details in member list only when using a generic fallback Client ID
-        # (when matched by official catalog, Discord already displays the app title)
-        if not app_name_matches_title:
+        if details:
+            activity["details"] = details
+        # Promote details in member list only when using the generic fallback Client ID
+        # (when matched by official catalog, Discord already displays the real app title)
+        if not app_name_matches_title and details:
             activity["status_display_type"] = 2
         if state:
             activity["state"] = state

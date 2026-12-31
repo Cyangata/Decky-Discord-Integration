@@ -94,7 +94,7 @@ class TestIdentity(unittest.TestCase):
         self.assertEqual(d_only, "Sample App")
         self.assertIsNone(s_only)
 
-        # 2. Catalog-matched app (Discord already displays title on Line 1 -> zero repetition)
+        # 2. Catalog-matched app (minimalist: real title on Line 1, only "en Bazzite" on Line 2)
         cat_d, cat_s = format_presence_texts(
             "Celeste",
             "distro",
@@ -103,8 +103,8 @@ class TestIdentity(unittest.TestCase):
             app_name_matches_title=True,
             session_mode="gaming",
         )
-        self.assertEqual(cat_d, "en Bazzite")
-        self.assertEqual(cat_s, "Modo Juego")
+        self.assertIsNone(cat_d)
+        self.assertEqual(cat_s, "en Bazzite")
 
         cat_act_d, cat_act_s = format_presence_texts(
             "Celeste",

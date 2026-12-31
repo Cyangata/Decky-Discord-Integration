@@ -97,6 +97,33 @@ function detectSteamAccountLoggedIn(): boolean | null {
   return null;
 }
 
+const IGNORED_SHORTCUT_TITLES = new Set([
+  "discord",
+  "discord ptb",
+  "discord canary",
+  "vesktop",
+]);
+
+function readVerticalCapsuleUrl(
+  overview: RunningAppLike | undefined,
+  globals: SteamWindowGlobals
+): string {
+  try {
+    if (overview && typeof globals.appStore?.GetVerticalCapsuleURLForApp === "function") {
+      const candidate = globals.appStore.GetVerticalCapsuleURLForApp(overview);
+      if (
+        typeof candidate === "string" &&
+        (candidate.startsWith("https://") || candidate.startsWith("/"))
+      ) {
+        return candidate;
+      }
+    }
+  } catch {
+    // Ignore Steam store helper errors
+  }
+  return "";
+}
+
 function readCurrentRunningGame(): TrackedGame | null {
   try {
     const globals = window as unknown as SteamWindowGlobals;
@@ -139,20 +166,11 @@ function readCurrentRunningGame(): TrackedGame | null {
       numericId < 2_000_000_000 &&
       appType !== 1073741824;
 
-    let iconUrl = "";
-    try {
-      if (overview && typeof globals.appStore?.GetVerticalCapsuleURLForApp === "function") {
-        const candidate = globals.appStore.GetVerticalCapsuleURLForApp(overview);
-        if (
-          typeof candidate === "string" &&
-          (candidate.startsWith("https://") || candidate.startsWith("/"))
-        ) {
-          iconUrl = candidate;
-        }
-      }
-    } catch {
-      // Ignore Steam store helper errors
+    if (!isSteamGame && IGNORED_SHORTCUT_TITLES.has(title.trim().toLowerCase())) {
+      return null;
     }
+
+    const iconUrl = readVerticalCapsuleUrl(overview, globals);
 
     return {
       appId: String(rawId),
@@ -240,11 +258,14 @@ export function startGameTracker(): () => void {
               evt.unAppID > 0 &&
               evt.unAppID < 2_000_000_000 &&
               overview?.app_type !== 1073741824;
+            if (!isSteamGame && IGNORED_SHORTCUT_TITLES.has(title.trim().toLowerCase())) {
+              return;
+            }
             void syncNow({
               appId: String(evt.unAppID),
               title,
               isSteamGame,
-              iconUrl: "",
+              iconUrl: readVerticalCapsuleUrl(overview, globals),
               isPrivate: isAppPrivateOrHidden(evt.unAppID, globals),
             });
             return;

@@ -227,27 +227,20 @@ def format_presence_texts(
     app_name_matches_title: bool = False,
     session_mode: str = "gaming",
     activity_text: Optional[str] = None,
-) -> Tuple[str, Optional[str]]:
+) -> Tuple[Optional[str], Optional[str]]:
     """
-    Build (details, state) for Discord Rich Presence without duplicating the
-    application title or distro label.
+    Build (details, state) for Discord Rich Presence cleanly without clutter:
 
     - When Discord's matched Application ID already displays the app title on
       Line 1 (`app_name_matches_title=True`):
-        * details = "en Bazzite" (or the app's own activity_text if present)
-        * state   = "Modo Juego" / "Gaming Mode" (or "en Bazzite" if activity_text took details)
-    - When using a generic fallback Client ID (e.g. Steam):
+        * details = activity_text if present, else None (zero extra clutter)
+        * state   = "en Bazzite" (or None in `app_only` mode)
+    - When using the generic fallback Client ID (`Decky Integration`):
         * details = "Ejecutando {title}" / "Running {title}"
         * state   = "en {platform}" / "on {platform}"
     """
     clean_title = sanitize_discord_text(game_title or "Steam App", max_len=96)
     prep = "on" if preposition == "on" else "en"
-    is_desktop = session_mode == "desktop"
-    session_label = (
-        ("Desktop Mode" if prep == "on" else "Modo Escritorio")
-        if is_desktop
-        else ("Gaming Mode" if prep == "on" else "Modo Juego")
-    )
 
     clean_activity = (
         sanitize_discord_text(activity_text, max_len=128)
@@ -257,7 +250,7 @@ def format_presence_texts(
 
     if mode in ("app_only", "game_only"):
         if app_name_matches_title:
-            return (clean_activity or session_label, None)
+            return (clean_activity, None)
         return (clean_title, clean_activity)
 
     if mode == "distro":
@@ -270,9 +263,7 @@ def format_presence_texts(
     platform_phrase = sanitize_discord_text(f"{prep} {platform_label}", max_len=128)
 
     if app_name_matches_title:
-        if clean_activity:
-            return (clean_activity, platform_phrase)
-        return (platform_phrase, session_label)
+        return (clean_activity, platform_phrase)
 
     running_prefix = "Running" if prep == "on" else "Ejecutando"
     details = sanitize_discord_text(f"{running_prefix} {clean_title}", max_len=128)
