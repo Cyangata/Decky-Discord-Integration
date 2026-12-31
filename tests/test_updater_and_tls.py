@@ -418,6 +418,41 @@ class TestFlatpakInstaller(unittest.IsolatedAsyncioTestCase):
             install_staged_update(staged_root, target)
             self.assertFalse(obsolete.exists())
 
+    def test_updater_reads_disk_version_and_avoids_redownload_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin_dir = Path(tmp)
+            # Loaded backend in memory is 1.3.1, but 1.3.3 is already installed on disk
+            (plugin_dir / "package.json").write_text(
+                json.dumps({"name": "decky-discord-integration", "version": "1.3.3"}),
+                encoding="utf-8",
+            )
+            updater = PluginUpdater(plugin_dir=plugin_dir, current_version="1.3.1")
+            parsed = updater._parse_release_entry(
+                {
+                    "tag_name": "v1.3.3",
+                    "name": "Decky Discord Integration v1.3.3",
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [
+                        {
+                            "name": "Decky.Discord.Integration.zip",
+                            "browser_download_url": "https://github.com/Cyangata/Decky-Discord-Integration/releases/download/v1.3.3/Decky.Discord.Integration.zip",
+                            "size": 1024,
+                        },
+                        {
+                            "name": "Decky.Discord.Integration.zip.sha256",
+                            "browser_download_url": "https://github.com/Cyangata/Decky-Discord-Integration/releases/download/v1.3.3/Decky.Discord.Integration.zip.sha256",
+                            "size": 96,
+                        },
+                    ],
+                }
+            )
+            assert parsed is not None
+            self.assertFalse(parsed["update_available"])
+            self.assertTrue(parsed["pending_reload"])
+            self.assertEqual(parsed["current_version"], "1.3.3")
+            self.assertEqual(parsed["loaded_version"], "1.3.1")
+
 
 if __name__ == "__main__":
     unittest.main()

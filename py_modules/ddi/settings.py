@@ -14,7 +14,7 @@ import time
 import urllib.parse
 from typing import Any, Dict, Optional
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 VALID_HEADLESS_BACKENDS = ("auto", "gamescope", "xvfb", "xwayland")
 VALID_FLATPAK_IDS = (
@@ -226,6 +226,10 @@ class PluginSettings:
         # respect the user's persisted choice across restarts and future updates.
         auto_start_discord = True if raw_schema < 2 else _bool("auto_start_discord")
 
+        # One-time migration from v2 (1.3.0-1.3.2): reset report_home_menu to False
+        # by default; for schema_version >= 3 preserve user choice.
+        report_home_menu = False if raw_schema < 3 else _bool("report_home_menu")
+
         return cls(
             schema_version=SCHEMA_VERSION,
             integration_enabled=_bool("integration_enabled"),
@@ -237,7 +241,7 @@ class PluginSettings:
             presence_enabled=_bool("presence_enabled"),
             presence_mode=presence_mode,
             presence_preposition=_choice("presence_preposition", VALID_PREPOSITIONS),
-            report_home_menu=_bool("report_home_menu"),
+            report_home_menu=report_home_menu,
             hide_private_apps=_bool("hide_private_apps"),
             streamer_mode=_bool("streamer_mode"),
             user_pronouns=user_pronouns,

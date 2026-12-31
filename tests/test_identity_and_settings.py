@@ -149,7 +149,7 @@ class TestSettingsManager(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = SettingsManager(tmp)
             loaded = mgr.load()
-            self.assertEqual(loaded.schema_version, 2)
+            self.assertEqual(loaded.schema_version, 3)
             self.assertTrue(loaded.integration_enabled)
             self.assertEqual(loaded.presence_mode, "distro")
             self.assertTrue(loaded.auto_start_discord)
@@ -190,7 +190,7 @@ class TestSettingsManager(unittest.TestCase):
             # Legacy v1 "game_only" migrates cleanly to "app_only"
             legacy = PluginSettings.from_dict({"schema_version": 1, "presence_mode": "game_only"})
             self.assertEqual(legacy.presence_mode, "app_only")
-            self.assertEqual(legacy.schema_version, 2)
+            self.assertEqual(legacy.schema_version, 3)
 
             # Retired/deleted IDs must clear cleanly instead of being forced
             migrated = mgr.update({"discord_client_id": "1586535849888055419", "use_custom_client_id": True})
@@ -227,7 +227,7 @@ class TestSettingsManager(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_fresh:
             mgr_fresh = SettingsManager(tmp_fresh)
             fresh = mgr_fresh.load()
-            self.assertEqual(fresh.schema_version, 2)
+            self.assertEqual(fresh.schema_version, 3)
             self.assertTrue(fresh.auto_start_discord)
 
         # Case 2: Updating from v1.2.1 (schema_version=1, auto_start_discord=False)
@@ -246,14 +246,15 @@ class TestSettingsManager(unittest.TestCase):
 
             mgr_up = SettingsManager(tmp_upgrade)
             migrated = mgr_up.load()
-            self.assertEqual(migrated.schema_version, 2)
+            self.assertEqual(migrated.schema_version, 3)
             self.assertTrue(migrated.auto_start_discord)
+            self.assertFalse(migrated.report_home_menu)
             self.assertEqual(migrated.presence_mode, "steam_deck")
 
-            # Verify migrated schema_version=2 was immediately written to disk
+            # Verify migrated schema_version=3 was immediately written to disk
             with open(settings_path, "r", encoding="utf-8") as fh:
                 disk_data = json.load(fh)
-            self.assertEqual(disk_data["schema_version"], 2)
+            self.assertEqual(disk_data["schema_version"], 3)
             self.assertTrue(disk_data["auto_start_discord"])
 
             # Case 3: After migration, disabling auto_start_discord is strictly respected
@@ -261,13 +262,20 @@ class TestSettingsManager(unittest.TestCase):
             mgr_up.update({"auto_start_discord": False})
             restarted = SettingsManager(tmp_upgrade).load()
             self.assertFalse(restarted.auto_start_discord)
-            self.assertEqual(restarted.schema_version, 2)
+            self.assertEqual(restarted.schema_version, 3)
 
-            # Simulate a future update loading the already-migrated schema v2 config
+            # Simulate a future update loading the already-migrated schema v2/v3 config
             future_loaded = PluginSettings.from_dict(
-                {"schema_version": 2, "auto_start_discord": False}
+                {"schema_version": 2, "auto_start_discord": False, "report_home_menu": True}
             )
             self.assertFalse(future_loaded.auto_start_discord)
+            self.assertFalse(future_loaded.report_home_menu)
+
+            v3_loaded = PluginSettings.from_dict(
+                {"schema_version": 3, "auto_start_discord": False, "report_home_menu": True}
+            )
+            self.assertFalse(v3_loaded.auto_start_discord)
+            self.assertTrue(v3_loaded.report_home_menu)
 
 
 if __name__ == "__main__":

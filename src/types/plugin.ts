@@ -210,6 +210,8 @@ export interface DiscordNotificationPayload {
 export interface UpdateCheckResult {
   ok: boolean;
   current_version: string;
+  loaded_version?: string;
+  pending_reload?: boolean;
   latest_version: string | null;
   tag_name: string | null;
   release_name: string | null;

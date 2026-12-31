@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.3.2-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.3-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -121,6 +121,11 @@ flowchart LR
 ---
 
 ## Changelog
+
+### v1.3.3
+- **Fixed Self-Updater Re-Download Loop:** `PluginUpdater` now compares GitHub Releases against both the in-memory loaded version and `package.json` on disk (and updates its tracked version immediately after installing). If an update is already installed on disk awaiting a Decky plugin reload, pressing **Update** reports `pending_reload` with clear reload instructions instead of re-downloading the same release repeatedly.
+- **Visible Advanced Options Button:** Added a dedicated collapsible **Advanced Options** button directly below **Update** (closed by default).
+- **Home Menu Reporting Off by Default (Schema v3):** One-time migration ensures `report_home_menu` defaults to disabled on upgrade while preserving future user changes.
 
 ### v1.3.2
 - **Replaced Indie "Steam" Fallback with Official Project App (`Decky Integration`):** Unlisted apps and Home Menu now use the dedicated public project Discord Application (`1588317358739558512`) instead of Discord catalog entry `1441992353979170936` (an unrelated indie game named "Steam"). Zero Developer Portal setup required for end users.

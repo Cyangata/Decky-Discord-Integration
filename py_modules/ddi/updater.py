@@ -529,10 +529,32 @@ class PluginUpdater:
         logger: Optional[logging.Logger] = None,
     ) -> None:
         self._plugin_dir = plugin_dir
+        self._loaded_version = current_version
         self._current_version = current_version
         self.logger = logger or logging.getLogger("ddi.updater")
         self._lock = asyncio.Lock()
         self._latest_cache: Optional[Dict[str, Any]] = None
+
+    def _effective_installed_version(self) -> Tuple[str, bool]:
+        """
+        Return `(effective_version, pending_reload)` by comparing the in-memory
+        loaded backend version against `package.json` on disk. Prevents infinite
+        re-download loops when an update was installed on disk and Steam UI
+        restarted without reloading Decky Loader's Python process.
+        """
+        best = self._current_version
+        pkg_path = self._plugin_dir / "package.json"
+        if pkg_path.is_file() and not pkg_path.is_symlink():
+            try:
+                disk_ver = str(
+                    json.loads(pkg_path.read_text(encoding="utf-8")).get("version", "")
+                ).strip()
+                if parse_semver_key(disk_ver) is not None and is_newer_version(disk_ver, best):
+                    best = disk_ver
+            except Exception:
+                pass
+        pending_reload = is_newer_version(best, self._loaded_version)
+        return (best, pending_reload)
 
     def _parse_release_entry(self, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if not isinstance(data, dict) or data.get("draft"):
@@ -569,9 +591,12 @@ class PluginUpdater:
         if normalized_ver is None or not download_url:
             return None
 
+        effective_version, pending_reload = self._effective_installed_version()
         return {
             "ok": True,
-            "current_version": self._current_version,
+            "current_version": effective_version,
+            "loaded_version": self._loaded_version,
+            "pending_reload": pending_reload,
             "latest_version": normalized_ver,
             "tag_name": tag,
             "release_name": release_name,
@@ -581,7 +606,7 @@ class PluginUpdater:
             "sha256_url": sha256_url or None,
             "asset_name": asset_name,
             "asset_size": asset_size,
-            "update_available": is_newer_version(normalized_ver, self._current_version),
+            "update_available": is_newer_version(normalized_ver, effective_version),
             "error": None,
         }
 
@@ -747,11 +772,12 @@ class PluginUpdater:
                     "error": info.get("error") or "No se pudo comprobar actualizaciones",
                 }
             if not force and not info.get("update_available"):
+                effective_ver, pending_reload = self._effective_installed_version()
                 return {
                     "ok": True,
-                    "installed_version": self._current_version,
+                    "installed_version": effective_ver,
                     "files_updated": 0,
-                    "reload_required": False,
+                    "reload_required": pending_reload,
                     "already_up_to_date": True,
                     "error": None,
                 }
@@ -765,6 +791,8 @@ class PluginUpdater:
                     expected_version,
                     sha256_url,
                 )
+                if result.get("ok") and result.get("installed_version"):
+                    self._current_version = str(result["installed_version"])
                 self.logger.info(
                     "Installed Decky Discord Integration v%s (%d files updated)",
                     result["installed_version"],

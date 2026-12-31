@@ -100,7 +100,6 @@ export const PluginPanel: FC = () => {
   const [updateInstallState, setUpdateInstallState] = useState<UpdateInstallResult | null>(null);
 
   const draftsInitializedRef = useRef<boolean>(false);
-  const noUpdatePressCountRef = useRef<number>(0);
   const steamNoAccountToastedRef = useRef<boolean>(false);
   const discordLoginToastedRef = useRef<boolean>(false);
 
@@ -351,8 +350,10 @@ export const PluginPanel: FC = () => {
 
   /**
    * "Actualizar" button behavior:
-   *  - Checks GitHub Releases; if an update is available, installs it directly.
-   *  - If already up-to-date, 3 consecutive presses silently reveal Advanced Options.
+   *  - Checks GitHub Releases (comparing against both in-memory and on-disk versions).
+   *  - If a newer version is available, installs it directly.
+   *  - If already installed on disk awaiting Decky backend reload, tells the user clearly
+   *    without re-downloading in a loop.
    */
   const handleUpdateButtonClick = async () => {
     if (!status) return;
@@ -362,22 +363,11 @@ export const PluginPanel: FC = () => {
       const res = await apiCheckForUpdates(status.settings.include_prereleases);
       setUpdateInfo(res);
       if (res.ok && res.update_available) {
-        noUpdatePressCountRef.current = 0;
         setUpdateChecking(false);
         await handleInstallUpdate(false);
         return;
       }
-      if (res.ok && !res.update_available) {
-        noUpdatePressCountRef.current += 1;
-        if (noUpdatePressCountRef.current >= 3) {
-          noUpdatePressCountRef.current = 0;
-          setShowAdvanced(true);
-        }
-      } else {
-        noUpdatePressCountRef.current = 0;
-      }
     } catch (err) {
-      noUpdatePressCountRef.current = 0;
       setUpdateInfo({
         ok: false,
         current_version: status.version,
@@ -1164,7 +1154,7 @@ export const PluginPanel: FC = () => {
         </PanelSection>
       </div>
 
-      {/* ACTUALIZACIONES — Installs if update available; 3 up-to-date presses reveal Advanced Options */}
+      {/* ACTUALIZACIONES — Direct updater + visible "Funciones avanzadas" toggle below */}
       <PanelSection title={t("updatesSectionTitle")}>
         <PanelSectionRow>
           <ButtonItem
@@ -1204,15 +1194,20 @@ export const PluginPanel: FC = () => {
                   : updateInfo?.ok
                     ? updateInfo.update_available
                       ? t("updateAvailable", { version: updateInfo.latest_version || "" })
-                      : t("upToDate", {
-                          version: status.version,
-                        })
+                      : updateInfo.pending_reload
+                        ? t("updatePendingReload", {
+                            version: updateInfo.current_version || status.version,
+                          })
+                        : t("upToDate", {
+                            version: updateInfo.current_version || status.version,
+                          })
                     : t("updateCheckError", { error: updateInfo?.error || "" })}
             </div>
           </PanelSectionRow>
         )}
 
-        {updateInstallState?.ok && updateInstallState.reload_required && (
+        {((updateInstallState?.ok && updateInstallState.reload_required) ||
+          Boolean(updateInfo?.ok && updateInfo.pending_reload)) && (
           <PanelSectionRow>
             <ButtonItem
               layout="below"
@@ -1233,9 +1228,19 @@ export const PluginPanel: FC = () => {
             </ButtonItem>
           </PanelSectionRow>
         )}
+
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            bottomSeparator="none"
+            onClick={() => setShowAdvanced((prev) => !prev)}
+          >
+            {showAdvanced ? t("hideAdvanced") : t("showAdvanced")}
+          </ButtonItem>
+        </PanelSectionRow>
       </PanelSection>
 
-      {/* Hidden Advanced Options (revealed only after 3 presses of "Actualizar" when up-to-date) */}
+      {/* Collapsible Advanced Options (closed by default, toggled via button above) */}
       {showAdvanced && (
         <>
           {/* A. Discord */}

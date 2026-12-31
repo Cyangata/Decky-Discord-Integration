@@ -70,13 +70,15 @@ const ES_STRINGS = {
   installUpdateButton: "Instalar v{version}",
   installingUpdate: "Instalando v{version}...",
   upToDate: "Estás en la última versión (v{version}).",
+  updatePendingReload:
+    "v{version} ya está instalada en disco. Recarga el plugin en Decky (⚙ → Plugins → ↻) para activar el nuevo backend.",
   updateAvailable: "Nueva versión disponible: v{version}",
   updateInstalledRestart:
-    "v{version} instalada. Reinicia Decky / Steam para aplicarla limpiamente.",
-  restartAfterUpdateBtn: "Reiniciar Decky / Steam",
-  restartAfterUpdateConfirmTitle: "Reiniciar Decky / Steam",
+    "v{version} instalada. Recarga el plugin en Decky (⚙ → Plugins → ↻) o reinicia el equipo para aplicarla.",
+  restartAfterUpdateBtn: "Reiniciar interfaz de Steam",
+  restartAfterUpdateConfirmTitle: "Reiniciar interfaz de Steam",
   restartAfterUpdateConfirmDesc:
-    "Esto hará un reinicio suave de Steam para recargar Decky Loader y aplicar la nueva versión del plugin. Puede cerrar la aplicación en ejecución. ¿Deseas continuar?",
+    "Esto recargará la interfaz de Steam (puede cerrar la aplicación en ejecución). Recuerda recargar también el plugin en Decky (⚙ → Plugins → ↻) para activar el nuevo backend. ¿Deseas continuar?",
   updateCheckError: "No se pudo comprobar: {error}",
   updateInstallError: "Error al instalar: {error}",
 
@@ -207,13 +209,15 @@ const EN_STRINGS: Record<TranslationKey, string> = {
   installUpdateButton: "Install v{version}",
   installingUpdate: "Installing v{version}...",
   upToDate: "You are on the latest version (v{version}).",
+  updatePendingReload:
+    "v{version} is already installed on disk. Reload the plugin in Decky (⚙ → Plugins → ↻) to activate the new backend.",
   updateAvailable: "New version available: v{version}",
   updateInstalledRestart:
-    "v{version} installed. Restart Decky / Steam to apply cleanly.",
-  restartAfterUpdateBtn: "Restart Decky / Steam",
-  restartAfterUpdateConfirmTitle: "Restart Decky / Steam",
+    "v{version} installed. Reload the plugin in Decky (⚙ → Plugins → ↻) or reboot to apply.",
+  restartAfterUpdateBtn: "Restart Steam UI",
+  restartAfterUpdateConfirmTitle: "Restart Steam UI",
   restartAfterUpdateConfirmDesc:
-    "This will perform a soft Steam restart to reload Decky Loader and apply the new plugin version. It may close the running application. Continue?",
+    "This will reload the Steam UI (and may close the running application). Remember to also reload the plugin in Decky (⚙ → Plugins → ↻) to load the updated Python backend. Continue?",
   updateCheckError: "Could not check updates: {error}",
   updateInstallError: "Install failed: {error}",
 
