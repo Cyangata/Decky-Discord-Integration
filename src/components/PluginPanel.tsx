@@ -41,6 +41,7 @@ import {
   showEasterEggToast,
   showSilentInfoToast,
 } from "../utils/notifications";
+import { useRightStickTilt } from "../utils/useRightStickTilt";
 import { PlatformIconBySlug, ProjectGamepadIcon } from "./MonochromeIcons";
 
 type LocalQuickMode = "hide_app" | "dnd" | "active";
@@ -102,6 +103,10 @@ export const PluginPanel: FC = () => {
   const draftsInitializedRef = useRef<boolean>(false);
   const steamNoAccountToastedRef = useRef<boolean>(false);
   const discordLoginToastedRef = useRef<boolean>(false);
+  const capsuleTiltRef = useRef<HTMLDivElement | null>(null);
+  const capsuleSheenRef = useRef<HTMLDivElement | null>(null);
+
+  useRightStickTilt(capsuleTiltRef, capsuleSheenRef, Boolean(status));
 
   const syncDraftsFromSettings = (s: PluginSettings) => {
     setPronounsDraft(s.user_pronouns || "");
@@ -616,78 +621,112 @@ export const PluginPanel: FC = () => {
           >
             <div
               style={{
-                position: "relative",
                 width: "84px",
                 height: "126px",
                 flexShrink: 0,
                 marginBottom: "6px",
+                perspective: "480px",
               }}
             >
-              {canShowGameArt ? (
-                <div
-                  style={{
-                    width: "84px",
-                    height: "126px",
-                    borderRadius: "6px",
-                    overflow: "hidden",
-                    background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <img
-                    src={gameIconUrl}
-                    alt={currentApp?.title || t("homeMenuTitle")}
-                    onError={() => setGameArtErrorUrl(gameIconUrl)}
+              <div
+                ref={capsuleTiltRef}
+                style={{
+                  position: "relative",
+                  width: "84px",
+                  height: "126px",
+                  transformStyle: "preserve-3d",
+                }}
+              >
+                {canShowGameArt ? (
+                  <div
                     style={{
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "contain",
-                      display: "block",
+                      position: "relative",
+                      width: "84px",
+                      height: "126px",
+                      borderRadius: "6px",
+                      overflow: "hidden",
+                      background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
                     }}
-                  />
-                </div>
-              ) : (
-                <div
-                  style={{
-                    width: "84px",
-                    height: "126px",
-                    borderRadius: "6px",
-                    background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
-                    color: "var(--gpSystemLightGrey, #B5BAC1)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <ProjectGamepadIcon size={50} />
-                </div>
-              )}
+                  >
+                    <img
+                      src={gameIconUrl}
+                      alt={currentApp?.title || t("homeMenuTitle")}
+                      onError={() => setGameArtErrorUrl(gameIconUrl)}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "contain",
+                        display: "block",
+                      }}
+                    />
+                    <div
+                      ref={capsuleSheenRef}
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        pointerEvents: "none",
+                        opacity: 0,
+                        borderRadius: "6px",
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      position: "relative",
+                      width: "84px",
+                      height: "126px",
+                      borderRadius: "6px",
+                      overflow: "hidden",
+                      background: "var(--gpBackground-LightSoft, rgba(255, 255, 255, 0.08))",
+                      color: "var(--gpSystemLightGrey, #B5BAC1)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <ProjectGamepadIcon size={50} />
+                    <div
+                      ref={capsuleSheenRef}
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        pointerEvents: "none",
+                        opacity: 0,
+                        borderRadius: "6px",
+                      }}
+                    />
+                  </div>
+                )}
 
-              {/* Monochrome platform logo in bottom-right corner of the capsule */}
-              {showPlatformDecor && (
-                <div
-                  style={{
-                    position: "absolute",
-                    right: "-6px",
-                    bottom: "-6px",
-                    width: "34px",
-                    height: "34px",
-                    borderRadius: "50%",
-                    background: "#18191C",
-                    border: "2px solid #FFFFFF",
-                    color: "#FFFFFF",
-                    zIndex: 2,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <PlatformIconBySlug slug={platformSlug} size={25} />
-                </div>
-              )}
+                {/* Monochrome platform logo moves together with the 3D capsule */}
+                {showPlatformDecor && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      right: "-6px",
+                      bottom: "-6px",
+                      width: "34px",
+                      height: "34px",
+                      borderRadius: "50%",
+                      background: "#18191C",
+                      border: "2px solid #FFFFFF",
+                      color: "#FFFFFF",
+                      zIndex: 2,
+                      transform: "translateZ(6px)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <PlatformIconBySlug slug={platformSlug} size={25} />
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Right column: harmoniously scaled avatar + username, title, platform, and timer */}

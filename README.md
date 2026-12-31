@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.3.3-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.4-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -121,6 +121,9 @@ flowchart LR
 ---
 
 ## Changelog
+
+### v1.3.4
+- **Subtle 3D Right-Stick `(R)` Capsule Tilt:** Moving the Right Stick `(R)` inside the QAM gently tilts the application capsule together with its monochrome platform badge in subtle, margin-safe 3D (with a soft specular sheen). Powered by event-driven `SteamClient.Input.RegisterForControllerAnalogInputMessages` (plus Web Gamepad fallback) with `IntersectionObserver` and `visibilitychange` pausing so it uses **zero CPU/GPU** when hidden or idle.
 
 ### v1.3.3
 - **Fixed Self-Updater Re-Download Loop:** `PluginUpdater` now compares GitHub Releases against both the in-memory loaded version and `package.json` on disk (and updates its tracked version immediately after installing). If an update is already installed on disk awaiting a Decky plugin reload, pressing **Update** reports `pending_reload` with clear reload instructions instead of re-downloading the same release repeatedly.
