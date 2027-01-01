@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.3.4-5865F2" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.3.5-5865F2" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" />
   <img alt="Platforms" src="https://img.shields.io/badge/OS-SteamOS%20%7C%20Bazzite%20%7C%20CachyOS-blue" />
   <img alt="Backend" src="https://img.shields.io/badge/backend-Python%20stdlib-yellow" />
@@ -121,6 +121,9 @@ flowchart LR
 ---
 
 ## Changelog
+
+### v1.3.5
+- Maintenance release verifying end-to-end SHA-256 self-updater and pending-reload version tracking.
 
 ### v1.3.4
 - **Subtle 3D Right-Stick `(R)` Capsule Tilt:** Moving the Right Stick `(R)` inside the QAM gently tilts the application capsule together with its monochrome platform badge in subtle, margin-safe 3D (with a soft specular sheen). Powered by event-driven `SteamClient.Input.RegisterForControllerAnalogInputMessages` (plus Web Gamepad fallback) with `IntersectionObserver` and `visibilitychange` pausing so it uses **zero CPU/GPU** when hidden or idle.
